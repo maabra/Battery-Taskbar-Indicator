@@ -1,0 +1,139 @@
+using System.Text.Json.Serialization;
+
+namespace TrayCharge.Core.Config;
+
+public sealed class AppConfig
+{
+    public const int CurrentSchemaVersion = 1;
+
+    public int SchemaVersion { get; set; } = CurrentSchemaVersion;
+    public GeneralConfig General { get; set; } = new();
+    public Dictionary<string, DeviceSettings> Devices { get; set; } = new();
+    public List<TrayGroup> Groups { get; set; } = new();
+    public AppearanceConfig Appearance { get; set; } = new();
+    public AlertsConfig Alerts { get; set; } = new();
+}
+
+public sealed class GeneralConfig
+{
+    public bool StartWithOS { get; set; }
+    public bool StartMinimized { get; set; }
+    public bool DemoDevices { get; set; }
+    public int BasePollMs { get; set; } = 30_000;
+    public int StaleGraceMinutes { get; set; } = 30;
+    public string Language { get; set; } = "en";
+}
+
+public sealed class DeviceSettings
+{
+    public string? Alias { get; set; }
+    public bool Hidden { get; set; }
+    public string? CustomIconPath { get; set; }
+    public string? CategoryOverride { get; set; }
+    public int? LowThreshold { get; set; }
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum GroupLayout
+{
+    Single,
+    SideBySide,
+    Stacked,
+    Grid2x2,
+    Carousel
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum IconStyle
+{
+    SolidBar,
+    Segmented,
+    Vertical,
+    Horizontal,
+    Ring,
+    Numeric,
+    SilhouetteBar
+}
+
+public sealed class TrayGroup
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
+    public string Name { get; set; } = "Group";
+    public List<string> DeviceIds { get; set; } = new();
+    public GroupLayout Layout { get; set; } = GroupLayout.Single;
+    public IconStyle Style { get; set; } = IconStyle.SolidBar;
+    public string? CustomIconPath { get; set; }
+    public bool ShowPercent { get; set; } = true;
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum WindowMaterial
+{
+    Mica,
+    MicaAlt,
+    Acrylic,
+    Blur,
+    Clear,
+    Opaque
+}
+
+public sealed class AppearanceConfig
+{
+    public WindowMaterial Material { get; set; } = WindowMaterial.Mica;
+    public string TintColor { get; set; } = "#12141A";
+    public double TintOpacity { get; set; } = 0.85;
+    public int Padding { get; set; } = 1;
+    public int OffsetX { get; set; } = 0;
+    public int CornerRadius { get; set; } = 2;
+    public double StrokeWidth { get; set; } = 1.0;
+    public double GlowStrength { get; set; } = 0.0;
+    public string FontFamily { get; set; } = "Inter";
+    public int FontWeight { get; set; } = 700;
+    public double FontSize { get; set; } = 9.0;
+    public bool PixelSnap { get; set; } = true;
+    public StateColorsConfig StateColors { get; set; } = new();
+    public double StateOpacity { get; set; } = 1.0;
+    public bool AnimateCharging { get; set; } = true;
+    public string PresetName { get; set; } = "Blocky Industrial";
+    public DynamicRulesConfig Rules { get; set; } = new();
+}
+
+public sealed class StateColorsConfig
+{
+    public string Full { get; set; } = "#3DDC84";
+    public string Normal { get; set; } = "#3DA5FF";
+    public string Low { get; set; } = "#FFB020";
+    public string Critical { get; set; } = "#FF4D4F";
+    public string Charging { get; set; } = "#00E5FF";
+    public string Disconnected { get; set; } = "#6B7280";
+    public string Unknown { get; set; } = "#9CA3AF";
+}
+
+public sealed class DynamicRulesConfig
+{
+    public bool FollowOsTheme { get; set; } = true;
+    public bool HideIconsInFullscreen { get; set; }
+    public bool DimInFullscreen { get; set; } = true;
+    public double MaximizedOpacity { get; set; } = 0.95;
+    public bool BatterySaverMinimal { get; set; } = true;
+}
+
+public sealed class AlertsConfig
+{
+    public int Warning { get; set; } = 20;
+    public int Critical { get; set; } = 10;
+    public int Emergency { get; set; } = 5;
+    public bool Sound { get; set; } = true;
+    public QuietHoursConfig QuietHours { get; set; } = new();
+    public bool SuppressInFullscreen { get; set; } = true;
+    public int OverchargeReminderMinutes { get; set; } = 120;
+    public int DrainPctIn5Min { get; set; } = 20;
+    public int StuckReadingHours { get; set; } = 12;
+}
+
+public sealed class QuietHoursConfig
+{
+    public bool Enabled { get; set; }
+    public string Start { get; set; } = "23:00";
+    public string End { get; set; } = "07:00";
+}

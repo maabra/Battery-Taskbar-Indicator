@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/TrayCharge.App/TrayCharge.App.csproj" />
+    <Project Path="src/TrayCharge.Core.Config/TrayCharge.Core.Config.csproj" />
+    <Project Path="src/TrayCharge.Core.Devices/TrayCharge.Core.Devices.csproj" />
+    <Project Path="src/TrayCharge.Core.Safety/TrayCharge.Core.Safety.csproj" />
+    <Project Path="src/TrayCharge.Core.Tray/TrayCharge.Core.Tray.csproj" />
+    <Project Path="src/TrayCharge.Devices.Windows/TrayCharge.Devices.Windows.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/TrayCharge.Tests/TrayCharge.Tests.csproj" />
+  </Folder>
+</Solution>

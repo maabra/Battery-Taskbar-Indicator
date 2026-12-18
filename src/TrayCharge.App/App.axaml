@@ -1,0 +1,75 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="TrayCharge.App.App"
+             RequestedThemeVariant="Dark">
+  <Application.Styles>
+    <FluentTheme />
+
+    <!-- Blocky Wallpaper Engine-inspired styling -->
+    <Style Selector="Border.card">
+      <Setter Property="Background" Value="#CC1A1D24"/>
+      <Setter Property="BorderBrush" Value="#2A2F3A"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="2"/>
+      <Setter Property="Padding" Value="10"/>
+    </Style>
+
+    <Style Selector="Border.card-selected">
+      <Setter Property="Background" Value="#E61E2633"/>
+      <Setter Property="BorderBrush" Value="#3DA5FF"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="2"/>
+      <Setter Property="Padding" Value="10"/>
+    </Style>
+
+    <Style Selector="TextBlock.section-header">
+      <Setter Property="FontSize" Value="11"/>
+      <Setter Property="FontWeight" Value="Bold"/>
+      <Setter Property="Foreground" Value="#9CA3AF"/>
+      <Setter Property="LetterSpacing" Value="1"/>
+    </Style>
+
+    <Style Selector="Button.blocky">
+      <Setter Property="CornerRadius" Value="2"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="BorderBrush" Value="#323846"/>
+      <Setter Property="Background" Value="#222630"/>
+      <Setter Property="Padding" Value="10,5"/>
+      <Setter Property="FontSize" Value="12"/>
+    </Style>
+    <Style Selector="Button.blocky:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#2C3240"/>
+      <Setter Property="BorderBrush" Value="#3DA5FF"/>
+    </Style>
+
+    <Style Selector="Button.accent">
+      <Setter Property="CornerRadius" Value="2"/>
+      <Setter Property="Background" Value="#3DA5FF"/>
+      <Setter Property="Foreground" Value="#0A0D12"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Padding" Value="12,5"/>
+      <Setter Property="FontSize" Value="12"/>
+    </Style>
+
+    <Style Selector="Button.nav-tab">
+      <Setter Property="CornerRadius" Value="2"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="HorizontalAlignment" Value="Stretch"/>
+      <Setter Property="HorizontalContentAlignment" Value="Left"/>
+      <Setter Property="Padding" Value="12,9"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style Selector="Button.nav-tab.active">
+      <Setter Property="Background" Value="#233044"/>
+      <Setter Property="BorderBrush" Value="#3DA5FF"/>
+      <Setter Property="BorderThickness" Value="2,0,0,0"/>
+      <Setter Property="Foreground" Value="#FFFFFF"/>
+    </Style>
+
+    <Style Selector="TextBox, ComboBox">
+      <Setter Property="CornerRadius" Value="2"/>
+    </Style>
+  </Application.Styles>
+</Application>

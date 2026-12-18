@@ -1,0 +1,20 @@
+# TrayCharge udev rules — non-root read access to HID++ / wireless peripheral dongles.
+# Install to /etc/udev/rules.d/99-traycharge.rules and run:
+#   sudo udevadm control --reload-rules && sudo udevadm trigger
+
+# Logitech (Unifying / Bolt / Lightspeed)
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="046d", TAG+="uaccess"
+# Sony (DualSense / DualShock 4)
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="054c", TAG+="uaccess"
+# Microsoft (Xbox controllers / dongles)
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="045e", TAG+="uaccess"
+# Razer
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1532", TAG+="uaccess"
+# SteelSeries
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1038", TAG+="uaccess"
+# Corsair
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1b1c", TAG+="uaccess"
+# Nintendo (Switch Pro / Joy-Con)
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="057e", TAG+="uaccess"
+# 8BitDo
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2dc8", TAG+="uaccess"
