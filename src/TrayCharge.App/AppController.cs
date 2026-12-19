@@ -114,6 +114,17 @@ public sealed class AppController : IDisposable
         if (!File.Exists(Paths.ConfigPath))
             Store.Save(Config);
 
+        // Self-heal a stale login entry (app moved/reinstalled since it was
+        // registered) so start-with-OS keeps working without user intervention.
+        if (!Guard.IsSafeMode && Config.General.StartWithOS)
+        {
+#if WINDOWS
+            TrayCharge.Devices.Windows.WindowsStartup.RepairIfStale();
+#else
+            if (StartupManager.IsSupported) StartupManager.RepairIfStale();
+#endif
+        }
+
         DeviceManager.Start();
 
 #if WINDOWS
@@ -176,11 +187,12 @@ public sealed class AppController : IDisposable
         DeviceManager.StaleGracePeriod = TimeSpan.FromMinutes(Math.Max(0, Config.General.StaleGraceMinutes));
         DeviceManager.SetProvidersEnabled(SimulatedProvider, Config.General.DemoDevices);
 
+        // Synced even in safe mode so users stuck in a crash loop can still
+        // turn start-with-OS off (and on) from settings.
 #if WINDOWS
-        if (!Guard.IsSafeMode)
-            TrayCharge.Devices.Windows.WindowsStartup.SetEnabled(Config.General.StartWithOS);
+        TrayCharge.Devices.Windows.WindowsStartup.SetEnabled(Config.General.StartWithOS);
 #else
-        if (!Guard.IsSafeMode && StartupManager.IsSupported)
+        if (StartupManager.IsSupported)
             StartupManager.SetEnabled(Config.General.StartWithOS);
 #endif
 

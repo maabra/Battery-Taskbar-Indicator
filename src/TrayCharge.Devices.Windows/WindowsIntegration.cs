@@ -257,9 +257,9 @@ public static class WindowsStartup
             if (key is null) return;
             if (enabled)
             {
-                var exe = Environment.ProcessPath;
-                if (!string.IsNullOrWhiteSpace(exe))
-                    key.SetValue(ValueName, $"\"{exe}\" --minimized");
+                var command = GetLaunchCommand();
+                if (!string.IsNullOrWhiteSpace(command))
+                    key.SetValue(ValueName, command);
             }
             else
             {
@@ -267,5 +267,56 @@ public static class WindowsStartup
             }
         }
         catch { }
+    }
+
+    /// <summary>
+    /// Rewrites the Run entry when it points at an executable that no longer exists
+    /// (app moved, reinstalled elsewhere, or uninstalled-then-reinstalled). Entries
+    /// that still resolve are left untouched so dev runs never clobber an installed
+    /// login entry.
+    /// </summary>
+    public static void RepairIfStale()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: false);
+            if (key?.GetValue(ValueName) is not string existing) return;
+            var exe = ExtractExePath(existing);
+            if (!string.IsNullOrWhiteSpace(exe) && System.IO.File.Exists(exe)) return;
+            SetEnabled(true);
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// Builds the Run-key command for the current process. Mirrors StartupManager's
+    /// dotnet-host fallback so development runs (`dotnet TrayCharge.App.dll`)
+    /// register the host plus assembly instead of a bare dotnet.exe.
+    /// </summary>
+    private static string GetLaunchCommand()
+    {
+        var exe = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(exe)) return string.Empty;
+        if (Path.GetFileNameWithoutExtension(exe).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+        {
+            var assembly = System.Reflection.Assembly.GetEntryAssembly()?.Location;
+            if (string.IsNullOrWhiteSpace(assembly)) return string.Empty;
+            return $"\"{exe}\" \"{assembly}\" --minimized";
+        }
+        return $"\"{exe}\" --minimized";
+    }
+
+    /// <summary>Extracts the executable path from a Run-key command line ("path" args or path args).</summary>
+    private static string? ExtractExePath(string command)
+    {
+        var trimmed = command.TrimStart();
+        if (trimmed.StartsWith('"'))
+        {
+            var end = trimmed.IndexOf('"', 1);
+            return end > 1 ? trimmed[1..end] : null;
+        }
+        var space = trimmed.IndexOf(' ');
+        return space > 0 ? trimmed[..space] : trimmed;
     }
 }

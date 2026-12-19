@@ -995,7 +995,8 @@ public sealed class SettingsWindow : Window
             startupLabel,
             g.StartWithOS,
             v => { g.StartWithOS = v; _controller.ApplyConfigLive(); });
-        startupToggle.IsEnabled = (OperatingSystem.IsWindows() || StartupManager.IsSupported) && !_controller.IsSafeMode;
+        // Enabled in safe mode too: a crash-looping autostart must stay disableable.
+        startupToggle.IsEnabled = OperatingSystem.IsWindows() || StartupManager.IsSupported;
 
         panel.Children.Add(MakeCard("GENERAL",
             startupToggle,

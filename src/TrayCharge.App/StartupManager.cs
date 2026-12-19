@@ -24,9 +24,81 @@ internal static class StartupManager
         }
     }
 
+    /// <summary>
+    /// Rewrites the login entry when it points at an executable that no longer exists
+    /// (app moved, reinstalled elsewhere, or the entry was hand-edited). Healthy
+    /// entries are left untouched so dev runs never clobber an installed login entry.
+    /// </summary>
+    public static void RepairIfStale()
+    {
+        try
+        {
+            if (OperatingSystem.IsLinux()) RepairLinux();
+            else if (OperatingSystem.IsMacOS()) RepairMac();
+        }
+        catch
+        {
+            // Best-effort, same as SetEnabled.
+        }
+    }
+
+    private static void RepairLinux()
+    {
+        var path = LinuxEntryPath();
+        if (!File.Exists(path)) { SetEnabled(true); return; }
+        var exe = ExtractDesktopExec(path);
+        if (!string.IsNullOrWhiteSpace(exe) && File.Exists(exe)) return;
+        SetEnabled(true);
+    }
+
+    private static void RepairMac()
+    {
+        var path = MacPlistPath();
+        if (!File.Exists(path)) { SetEnabled(true); return; }
+        try
+        {
+            var doc = XDocument.Load(path);
+            var array = doc.Descendants("key").Where(k => k.Value == "ProgramArguments")
+                           .Select(k => k.ElementsAfterSelf("array").FirstOrDefault())
+                           .FirstOrDefault();
+            var exe = array?.Elements("string").FirstOrDefault()?.Value;
+            if (!string.IsNullOrWhiteSpace(exe) && File.Exists(exe)) return;
+        }
+        catch
+        {
+            // Unparseable plist: leave it alone rather than guess.
+            return;
+        }
+        SetEnabled(true);
+    }
+
+    private static string LinuxEntryPath()
+        => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "autostart", "traycharge.desktop");
+
+    private static string MacPlistPath()
+        => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            "Library", "LaunchAgents", $"{MacLabel}.plist");
+
+    private static string? ExtractDesktopExec(string entryPath)
+    {
+        foreach (var line in File.ReadAllLines(entryPath))
+        {
+            if (!line.StartsWith("Exec=", StringComparison.Ordinal)) continue;
+            var value = line["Exec=".Length..].Trim();
+            if (value.StartsWith('"'))
+            {
+                var end = value.IndexOf('"', 1);
+                return end > 1 ? value[1..end] : null;
+            }
+            var space = value.IndexOf(' ');
+            return space > 0 ? value[..space] : value;
+        }
+        return null;
+    }
+
     private static void SetLinuxEnabled(bool enabled)
     {
-        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "autostart", "traycharge.desktop");
+        var path = LinuxEntryPath();
         if (!enabled)
         {
             if (File.Exists(path)) File.Delete(path);
@@ -49,8 +121,7 @@ internal static class StartupManager
 
     private static void SetMacEnabled(bool enabled)
     {
-        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            "Library", "LaunchAgents", $"{MacLabel}.plist");
+        var path = MacPlistPath();
         if (!enabled)
         {
             if (File.Exists(path)) File.Delete(path);
