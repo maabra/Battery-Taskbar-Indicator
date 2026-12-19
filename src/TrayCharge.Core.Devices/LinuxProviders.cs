@@ -270,14 +270,137 @@ public sealed class UPowerProvider : IDeviceProvider
     }
 }
 
-// TODO(M6): Implement BlueZ D-Bus GATT battery provider (org.bluez.Battery1).
+/// <summary>
+/// Reads connected BlueZ Battery1 objects through the standard busctl client. This keeps
+/// the core free of a D-Bus package dependency and works on typical systemd Linux desktops.
+/// </summary>
 public sealed class BlueZProvider : IDeviceProvider
 {
-    public string Name => "BlueZ (stub)";
-    public bool IsSupported => false;
+    public string Name => "BlueZ";
+    public bool IsSupported => OperatingSystem.IsLinux() && FindBusctl() is not null;
 #pragma warning disable CS0067
     public event Action? HotplugHint;
 #pragma warning restore CS0067
-    public Task<IReadOnlyList<Device>> PollAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<Device>>([]);
+
+    public async Task<IReadOnlyList<Device>> PollAsync(CancellationToken ct)
+    {
+        if (!OperatingSystem.IsLinux()) return [];
+        var busctl = FindBusctl();
+        if (busctl is null) return [];
+
+        var paths = await RunBusctl(busctl, ["--system", "--no-pager", "tree", "--list", "org.bluez"], ct)
+            .ConfigureAwait(false);
+        if (paths is null) return [];
+
+        var devices = new List<Device>();
+        var seenDevices = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var path in paths.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!path.StartsWith("/org/bluez/hci", StringComparison.Ordinal) ||
+                !path.Contains("/dev_", StringComparison.Ordinal) ||
+                path.Contains("/service", StringComparison.OrdinalIgnoreCase) ||
+                path.Contains("/char", StringComparison.OrdinalIgnoreCase) ||
+                path.Contains("/desc", StringComparison.OrdinalIgnoreCase)) continue;
+
+            var pctText = await GetProperty(busctl, path, "org.bluez.Battery1", "Percentage", ct).ConfigureAwait(false);
+            if (pctText is null || !TryReadBusctlByte(pctText, out var pct) || pct > 100) continue;
+
+            var devicePath = await GetProperty(busctl, path, "org.bluez.Battery1", "Device", ct).ConfigureAwait(false);
+            var identityPath = TryReadObjectPath(devicePath) ?? path;
+            var connectedText = await GetProperty(busctl, identityPath, "org.bluez.Device1", "Connected", ct).ConfigureAwait(false);
+            if (!TryReadBusctlBoolean(connectedText, out var connected) || !connected) continue;
+
+            var aliasText = await GetProperty(busctl, identityPath, "org.bluez.Device1", "Alias", ct).ConfigureAwait(false);
+            var addressText = await GetProperty(busctl, identityPath, "org.bluez.Device1", "Address", ct).ConfigureAwait(false);
+            var alias = TryReadBusctlString(aliasText);
+            var address = TryReadBusctlString(addressText);
+            var stableKey = address ?? identityPath;
+            if (!seenDevices.Add(stableKey)) continue;
+            var name = string.IsNullOrWhiteSpace(alias) ? "Bluetooth device" : alias;
+            var category = DeviceFingerprint.GuessCategory(name);
+            devices.Add(new Device
+            {
+                Id = DeviceFingerprint.Compute(category, "bluez", null, stableKey),
+                Name = name,
+                Category = category,
+                BatteryPct = pct,
+                ConnectionType = ConnectionType.Bluetooth,
+                LastSeen = DateTimeOffset.UtcNow,
+                IsConnected = true,
+                Source = Name
+            });
+        }
+        return devices;
+    }
+
     public void Reset() { }
+
+    internal static bool TryReadBusctlByte(string text, out int value)
+    {
+        value = 0;
+        var parts = text.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return parts.Length == 2 && parts[0] == "y" && int.TryParse(parts[1], out value);
+    }
+
+    internal static bool TryReadBusctlBoolean(string? text, out bool value)
+    {
+        value = false;
+        if (text is null) return false;
+        var parts = text.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return parts.Length == 2 && parts[0] == "b" && bool.TryParse(parts[1], out value);
+    }
+
+    internal static string? TryReadObjectPath(string? text)
+    {
+        if (text is null) return null;
+        var parts = text.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return parts.Length == 2 && parts[0] == "o" && parts[1].StartsWith("/org/bluez/", StringComparison.Ordinal)
+            ? parts[1] : null;
+    }
+
+    internal static string? TryReadBusctlString(string? text)
+    {
+        if (text is null) return null;
+        var firstSpace = text.IndexOf(' ');
+        if (firstSpace < 0 || text[..firstSpace] != "s") return null;
+        var value = text[(firstSpace + 1)..].Trim();
+        if (value.Length >= 2 && value[0] == '"' && value[^1] == '"')
+            return value[1..^1].Replace("\\\"", "\"").Replace("\\\\", "\\");
+        return value;
+    }
+
+    private static async Task<string?> GetProperty(string busctl, string path, string iface, string property, CancellationToken ct) =>
+        await RunBusctl(busctl, ["--system", "--no-pager", "get-property", "org.bluez", path, iface, property], ct).ConfigureAwait(false);
+
+    private static async Task<string?> RunBusctl(string busctl, IReadOnlyList<string> args, CancellationToken ct)
+    {
+        using var process = new System.Diagnostics.Process
+        {
+            StartInfo = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = busctl, UseShellExecute = false, RedirectStandardOutput = true,
+                RedirectStandardError = true, CreateNoWindow = true
+            }
+        };
+        foreach (var arg in args) process.StartInfo.ArgumentList.Add(arg);
+        try { if (!process.Start()) return null; }
+        catch (System.ComponentModel.Win32Exception) { return null; }
+        var outputTask = process.StandardOutput.ReadToEndAsync(ct);
+        var errorTask = process.StandardError.ReadToEndAsync(ct);
+        try { await process.WaitForExitAsync(ct).ConfigureAwait(false); }
+        catch (OperationCanceledException) { try { process.Kill(true); } catch { } throw; }
+        var output = await outputTask.ConfigureAwait(false);
+        _ = await errorTask.ConfigureAwait(false);
+        return process.ExitCode == 0 ? output.Trim() : null;
+    }
+
+    private static string? FindBusctl()
+    {
+        var path = Environment.GetEnvironmentVariable("PATH");
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        return path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+            .Select(dir => Path.Combine(dir, "busctl"))
+            .FirstOrDefault(File.Exists);
+    }
 }

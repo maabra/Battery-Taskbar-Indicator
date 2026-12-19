@@ -31,7 +31,7 @@
   - [ ] `UPower` over D-Bus (current optional provider reads `upower --dump`; direct D-Bus remains open).
   - [x] `/sys/class/power_supply/*` fallback scanner.
   - [x] Optional `upower --dump` command-line reader when UPower is installed (D-Bus integration remains open).
-  - [ ] `BlueZ` D-Bus GATT battery interface (`org.bluez.Battery1`).
+  - [x] `BlueZ` D-Bus GATT battery interface (`org.bluez.Battery1`) via the system `busctl` client.
   - [x] `udev` rules file and installation instructions for non-root HID access to vendor-specific dongles (Linux runtime verification remains open).
 - [ ] **macOS:**
   - [x] `IOKit` / `IORegistry` (`BatteryPercent`) and `pmset` system battery scanner (implemented, macOS runtime unverified).

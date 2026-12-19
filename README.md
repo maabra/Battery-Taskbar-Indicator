@@ -46,7 +46,7 @@ Battery support depends on the exact model and how it is connected. A brand name
 
 ### Available now
 
-- **Laptop batteries:** Windows, Linux, and macOS system battery sources.
+- **Laptop batteries:** Windows, Linux, and macOS system battery sources. On Linux, TrayCharge also reads peripheral batteries exposed through UPower and BlueZ's standard Bluetooth battery interface.
 - **Windows controllers and Bluetooth devices:** Xbox controller providers, plus Bluetooth and BLE battery levels when Windows exposes them.
 - **More gaming headsets (optional):** TrayCharge can read the battery-only JSON report from [HeadsetControl](https://github.com/Sapd/HeadsetControl). Install HeadsetControl separately, then restart TrayCharge. It is not bundled with TrayCharge. TrayCharge only asks for battery information and limits queries to about once a minute.
 

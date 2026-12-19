@@ -35,61 +35,16 @@ public sealed partial class MacIoRegProvider : IDeviceProvider
         // Peripherals via ioreg
         var ioText = await RunCommandAsync("ioreg", ct, "-r", "-l", "-k", "BatteryPercent").ConfigureAwait(false);
         if (!string.IsNullOrEmpty(ioText))
-        {
-            string? currentProduct = null;
-            foreach (var line in ioText.Split('\n'))
-            {
-                var p = ProductRegex().Match(line);
-                if (p.Success) currentProduct = p.Groups[1].Value;
-
-                var b = BatteryPercentRegex().Match(line);
-                if (b.Success && int.TryParse(b.Groups[1].Value, out var pct))
-                {
-                    var name = currentProduct ?? "Peripheral";
-                    var cat = DeviceFingerprint.GuessCategory(name);
-                    results.Add(new Device
-                    {
-                        Id = DeviceFingerprint.Compute(cat, "apple", null, name),
-                        Name = name,
-                        Category = cat,
-                        BatteryPct = Math.Clamp(pct, 0, 100),
-                        ChargingState = ChargingState.Unknown,
-                        ConnectionType = ConnectionType.Bluetooth,
-                        LastSeen = now,
-                        IsConnected = true,
-                        Source = Name
-                    });
-                    currentProduct = null;
-                }
-            }
-        }
+            results.AddRange(ParseIoRegOutput(ioText, now));
 
         // System battery via pmset
         var pmText = await RunCommandAsync("pmset", ct, "-g", "batt").ConfigureAwait(false);
         if (!string.IsNullOrEmpty(pmText))
         {
-            var m = PmsetRegex().Match(pmText);
-            if (m.Success && int.TryParse(m.Groups[1].Value, out var pct))
+            var battery = ParsePmsetOutput(pmText, now);
+            if (battery is not null)
             {
-                var state = m.Groups[2].Value.ToLowerInvariant() switch
-                {
-                    "charging" => ChargingState.Charging,
-                    "charged" => ChargingState.Full,
-                    "discharging" => ChargingState.Discharging,
-                    _ => ChargingState.Unknown
-                };
-                results.Add(new Device
-                {
-                    Id = DeviceFingerprint.Compute(DeviceCategory.Laptop, "system", "host", "Internal Battery"),
-                    Name = "Internal Battery",
-                    Category = DeviceCategory.Laptop,
-                    BatteryPct = Math.Clamp(pct, 0, 100),
-                    ChargingState = state,
-                    ConnectionType = ConnectionType.System,
-                    LastSeen = now,
-                    IsConnected = true,
-                    Source = Name
-                });
+                results.Add(battery);
             }
         }
 
@@ -97,6 +52,81 @@ public sealed partial class MacIoRegProvider : IDeviceProvider
     }
 
     public void Reset() { }
+
+    internal static IReadOnlyList<Device> ParseIoRegOutput(string output, DateTimeOffset now)
+    {
+        var devices = new Dictionary<string, Device>(StringComparer.Ordinal);
+        string? name = null;
+        int? percentage = null;
+
+        void Flush()
+        {
+            if (percentage is not int pct) return;
+            var deviceName = string.IsNullOrWhiteSpace(name) ? "Peripheral" : name;
+            var category = DeviceFingerprint.GuessCategory(deviceName);
+            var id = DeviceFingerprint.Compute(category, "apple", null, deviceName);
+            devices[id] = new Device
+            {
+                Id = id,
+                Name = deviceName,
+                Category = category,
+                BatteryPct = Math.Clamp(pct, 0, 100),
+                ChargingState = ChargingState.Unknown,
+                ConnectionType = ConnectionType.Bluetooth,
+                LastSeen = now,
+                IsConnected = true,
+                Source = "MacIoReg"
+            };
+        }
+
+        foreach (var line in output.Split('\n'))
+        {
+            // ioreg prints each registry object on its own tree row. Its properties
+            // may appear in any order, so collect Product and BatteryPercent together.
+            if (line.Contains("+-o ", StringComparison.Ordinal))
+            {
+                Flush();
+                name = null;
+                percentage = null;
+            }
+
+            var product = ProductRegex().Match(line);
+            if (product.Success) name = product.Groups[1].Value;
+
+            var battery = BatteryPercentRegex().Match(line);
+            if (battery.Success && int.TryParse(battery.Groups[1].Value, out var parsed))
+                percentage = parsed;
+        }
+
+        Flush();
+        return devices.Values.ToArray();
+    }
+
+    internal static Device? ParsePmsetOutput(string output, DateTimeOffset now)
+    {
+        var match = PmsetRegex().Match(output);
+        if (!match.Success || !int.TryParse(match.Groups[1].Value, out var pct)) return null;
+
+        var state = match.Groups[2].Value.ToLowerInvariant() switch
+        {
+            "charging" => ChargingState.Charging,
+            "charged" => ChargingState.Full,
+            "discharging" => ChargingState.Discharging,
+            _ => ChargingState.Unknown
+        };
+        return new Device
+        {
+            Id = DeviceFingerprint.Compute(DeviceCategory.Laptop, "system", "host", "Internal Battery"),
+            Name = "Internal Battery",
+            Category = DeviceCategory.Laptop,
+            BatteryPct = Math.Clamp(pct, 0, 100),
+            ChargingState = state,
+            ConnectionType = ConnectionType.System,
+            LastSeen = now,
+            IsConnected = true,
+            Source = "MacIoReg"
+        };
+    }
 
     private static async Task<string?> RunCommandAsync(string exe, CancellationToken ct, params string[] args)
     {
