@@ -310,6 +310,51 @@ public sealed class SettingsWindow : Window
         }
     }
 
+    private readonly Dictionary<Button, string> _themeChipThemes = new();
+
+    private Control MakeThemeChip(UserTheme t)
+    {
+        var sp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        var swatches = t.StateColors.UseLevelRamp
+            ? new[] { t.StateColors.RampRed, t.StateColors.RampOrange, t.StateColors.RampYellow, t.StateColors.RampLime, t.StateColors.RampGreen }
+            : new[] { t.StateColors.Critical, t.StateColors.Low, t.StateColors.Full, t.StateColors.Charging };
+        foreach (var hex in swatches)
+        {
+            IBrush bg;
+            try { bg = new SolidColorBrush(Color.Parse(hex)); }
+            catch { bg = Brushes.Gray; }
+            sp.Children.Add(new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(2), Background = bg });
+        }
+        sp.Children.Add(new TextBlock { Text = t.Name, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+
+        var btn = new Button
+        {
+            Content = sp,
+            Classes = { _controller.Config.Appearance.ThemeId == t.Id ? "accent" : "blocky" },
+            Margin = new Thickness(0, 0, 8, 8)
+        };
+        btn.Click += (_, _) =>
+        {
+            _controller.PushUndoSnapshot();
+            ThemeLibrary.Apply(_controller.Config, t);
+            _controller.ApplyConfigLive();
+            RefreshAll();
+        };
+        _themeChipThemes[btn] = t.Id;
+        return btn;
+    }
+
+    /// <summary>Called when the user hand-edits colors/material: the active theme becomes "Custom (edited)".</summary>
+    private void DetachIfThemed()
+    {
+        var a = _controller.Config.Appearance;
+        if (a.ThemeId is null) return;
+        a.ThemeId = null;
+        a.PresetName = "Custom (edited)";
+        foreach (var btn in _themeChipThemes.Keys)
+            btn.Classes.Remove("accent");
+    }
+
     private Control MakePreviewGroup(TrayGroup grp, List<Device> devs, bool dark)
     {
         var stack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
@@ -676,26 +721,28 @@ public sealed class SettingsWindow : Window
         var a = _controller.Config.Appearance;
         var panel = new StackPanel { Spacing = 14 };
 
-        panel.Children.Add(new TextBlock { Text = "THEME PRESETS", Classes = { "section-header" } });
-        var presetsWrap = new WrapPanel();
-        foreach (var preset in ThemePresets.Names)
+        panel.Children.Add(new TextBlock { Text = "THEMES", Classes = { "section-header" } });
+        var themeWrap = new WrapPanel();
+        foreach (var theme in ThemeLibrary.BuiltIns.Concat(ThemeLibrary.LoadCustom(_controller.Paths.ThemesDir)))
+            themeWrap.Children.Add(MakeThemeChip(theme));
+        if (a.ThemeId is null)
         {
-            var btn = new Button
+            themeWrap.Children.Add(new Button
             {
-                Content = preset,
-                Classes = { a.PresetName == preset ? "accent" : "blocky" },
-                Margin = new Thickness(0, 0, 8, 8)
-            };
-            btn.Click += (_, _) =>
-            {
-                _controller.PushUndoSnapshot();
-                ThemePresets.Apply(_controller.Config, preset);
-                _controller.ApplyConfigLive();
-                RefreshAll();
-            };
-            presetsWrap.Children.Add(btn);
+                Content = "Custom (edited)",
+                Classes = { "accent" },
+                Margin = new Thickness(0, 0, 8, 8),
+                IsEnabled = false
+            });
         }
-        panel.Children.Add(presetsWrap);
+        var manageBtn = new Button { Content = "Manage Themes\u2026", Classes = { "blocky" }, Margin = new Thickness(0, 0, 8, 8) };
+        manageBtn.Click += (_, _) =>
+        {
+            var win = new ThemeManagerWindow(_controller, RefreshAll);
+            win.Show();
+        };
+        themeWrap.Children.Add(manageBtn);
+        panel.Children.Add(themeWrap);
 
         var fontChoices = new[] { a.FontFamily, "Inter", "Segoe UI", "Arial", "Roboto", "Noto Sans", "Consolas" }
             .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -738,22 +785,24 @@ public sealed class SettingsWindow : Window
             a.StateOpacity = v;
             _controller.ApplyConfigLive();
         });
-        panel.Children.Add(MakeCard("BATTERY STATE APPEARANCE",
-            MakeColorRow("Full", colors.Full, value => colors.Full = value),
-            MakeColorRow("Normal", colors.Normal, value => colors.Normal = value),
-            MakeColorRow("Low", colors.Low, value => colors.Low = value),
-            MakeColorRow("Critical", colors.Critical, value => colors.Critical = value),
-            MakeColorRow("Charging", colors.Charging, value => colors.Charging = value),
-            MakeColorRow("Disconnected", colors.Disconnected, value => colors.Disconnected = value),
-            MakeColorRow("Unknown", colors.Unknown, value => colors.Unknown = value),
-            MakeToggle("Continuous level ramp (red→orange→yellow→lime→green)", colors.UseLevelRamp, v => { colors.UseLevelRamp = v; _controller.ApplyConfigLive(); }),
-            MakeColorRow("Ramp 0%", colors.RampRed, value => colors.RampRed = value),
-            MakeColorRow("Ramp 25%", colors.RampOrange, value => colors.RampOrange = value),
-            MakeColorRow("Ramp 50%", colors.RampYellow, value => colors.RampYellow = value),
-            MakeColorRow("Ramp 75%", colors.RampLime, value => colors.RampLime = value),
-            MakeColorRow("Ramp 100%", colors.RampGreen, value => colors.RampGreen = value),
+        panel.Children.Add(MakeCard("BATTERY STATE APPEARANCE", new Control[]
+        {
+            MakeColorRow("Full", colors.Full, value => { DetachIfThemed(); colors.Full = value; }),
+            MakeColorRow("Normal", colors.Normal, value => { DetachIfThemed(); colors.Normal = value; }),
+            MakeColorRow("Low", colors.Low, value => { DetachIfThemed(); colors.Low = value; }),
+            MakeColorRow("Critical", colors.Critical, value => { DetachIfThemed(); colors.Critical = value; }),
+            MakeColorRow("Charging", colors.Charging, value => { DetachIfThemed(); colors.Charging = value; }),
+            MakeColorRow("Disconnected", colors.Disconnected, value => { DetachIfThemed(); colors.Disconnected = value; }),
+            MakeColorRow("Unknown", colors.Unknown, value => { DetachIfThemed(); colors.Unknown = value; }),
+            MakeToggle("Continuous level ramp (red→orange→yellow→lime→green)", colors.UseLevelRamp, v => { DetachIfThemed(); colors.UseLevelRamp = v; _controller.ApplyConfigLive(); }),
+            MakeColorRow("Ramp 0%", colors.RampRed, value => { DetachIfThemed(); colors.RampRed = value; }),
+            MakeColorRow("Ramp 25%", colors.RampOrange, value => { DetachIfThemed(); colors.RampOrange = value; }),
+            MakeColorRow("Ramp 50%", colors.RampYellow, value => { DetachIfThemed(); colors.RampYellow = value; }),
+            MakeColorRow("Ramp 75%", colors.RampLime, value => { DetachIfThemed(); colors.RampLime = value; }),
+            MakeColorRow("Ramp 100%", colors.RampGreen, value => { DetachIfThemed(); colors.RampGreen = value; }),
             MakeRow($"Icon State Opacity ({a.StateOpacity:0.00})", stateOpacity),
-            MakeToggle("Animate charging pulse", a.AnimateCharging, v => { a.AnimateCharging = v; _controller.ApplyConfigLive(); })));
+            MakeToggle("Animate charging pulse", a.AnimateCharging, v => { a.AnimateCharging = v; _controller.ApplyConfigLive(); })
+        }));
 
         // Material & Tint card
         var matCombo = new ComboBox { ItemsSource = Enum.GetValues<WindowMaterial>(), SelectedItem = a.Material, Width = 180 };

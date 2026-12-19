@@ -9,6 +9,7 @@ public sealed class AppPaths
     public string CrashPath => Path.Combine(RootDir, "crash.json");
     public string IconsDir => Path.Combine(RootDir, "icons");
     public string LogsDir => Path.Combine(RootDir, "logs");
+    public string ThemesDir => Path.Combine(RootDir, "themes");
 
     public string BackupPath(int index) => Path.Combine(RootDir, $"config.bak.{index}");
 
@@ -36,5 +37,6 @@ public sealed class AppPaths
         Directory.CreateDirectory(RootDir);
         Directory.CreateDirectory(IconsDir);
         Directory.CreateDirectory(LogsDir);
+        Directory.CreateDirectory(ThemesDir);
     }
 }

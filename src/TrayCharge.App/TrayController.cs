@@ -227,19 +227,20 @@ public sealed class TrayController : IDisposable
         };
         menu.Add(pauseItem);
 
-        var profilesSub = new NativeMenu();
-        foreach (var preset in ThemePresets.Names)
+        var themesSub = new NativeMenu();
+        foreach (var theme in ThemeLibrary.BuiltIns.Concat(ThemeLibrary.LoadCustom(_controller.Paths.ThemesDir)))
         {
-            var pItem = new NativeMenuItem(preset);
+            var picked = theme;
+            var pItem = new NativeMenuItem(picked.Name);
             pItem.Click += (_, _) =>
             {
                 _controller.PushUndoSnapshot();
-                ThemePresets.Apply(_controller.Config.Appearance, preset);
+                ThemeLibrary.Apply(_controller.Config, picked);
                 _controller.ApplyConfigLive();
             };
-            profilesSub.Add(pItem);
+            themesSub.Add(pItem);
         }
-        menu.Add(new NativeMenuItem("Profiles") { Menu = profilesSub });
+        menu.Add(new NativeMenuItem("Themes") { Menu = themesSub });
 
         menu.Add(new NativeMenuItemSeparator());
 

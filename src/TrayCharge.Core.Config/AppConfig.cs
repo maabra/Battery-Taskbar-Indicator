@@ -110,6 +110,8 @@ public sealed class AppearanceConfig
     /// <summary>Style used for auto-generated groups (one icon per device) when the user has not saved explicit groups.</summary>
     public IconStyle DefaultStyle { get; set; } = IconStyle.SolidBar;
     public string PresetName { get; set; } = "Blocky Industrial";
+    /// <summary>Id of the active theme (built-in or custom). Null when the user hand-edited settings ("Custom").</summary>
+    public string? ThemeId { get; set; }
     public DynamicRulesConfig Rules { get; set; } = new();
 }
 
