@@ -29,7 +29,8 @@
   - [x] XInput / GameInput / `Windows.Gaming.Input` for Xbox controllers.
 - [ ] **Linux:**
   - [ ] `UPower` over D-Bus (primary source for BT, Logitech unifying/bolt, system batteries).
-  - [ ] `/sys/class/power_supply/*` fallback scanner.
+  - [x] `/sys/class/power_supply/*` fallback scanner.
+  - [x] Optional `upower --dump` command-line reader when UPower is installed (D-Bus integration remains open).
   - [ ] `BlueZ` D-Bus GATT battery interface (`org.bluez.Battery1`).
   - [ ] `udev` rules package for non-root HID access to vendor-specific dongles.
 - [ ] **macOS:**
@@ -132,13 +133,15 @@
 - [x] **Self-Healing Device Pipeline:**
   - [x] Watchdog detects stuck/frozen polling threads or hung HID handles and restarts only the affected device worker without restarting the app.
   - [x] Automatic re-binding if a wireless dongle changes USB ports or BT MAC rotation occurs (match via VID+PID+Serial/Name fingerprint).
-  - [ ] Tray icon recovery: Automatically re-register tray icons if the OS shell restarts (`TaskbarCreated` on Windows Explorer crash, panel restarts on Linux).
+- [x] Tray icon recovery: Re-register tray icons after Windows Explorer broadcasts `TaskbarCreated`. Linux panel restart recovery remains unimplemented.
 - [x] **Portable Mode:**
   - [x] Optional `portable` flag file next to executable to store configs, backups, and custom icons locally in the app folder.
 
 ---
 
 ## 8. Milestones & Execution Plan
+
+- [x] Per-user startup at login: Windows Run key, Linux XDG autostart, and macOS LaunchAgent (starts minimized).
 
 - [x] **Milestone 1 — Core Skeleton & Config Safety:** .NET 10 + Avalonia workspace, atomic config + schema auto-repair, rolling backups, Safe Mode boot guard.
 - [ ] **Milestone 2 — Device Reading MVP:** Working battery readout for system battery + BT GATT + 1 major HID++ / Xbox controller on primary OS. *(Windows providers implemented & verified polling safely; vendor HID++ protocols stubbed.)*

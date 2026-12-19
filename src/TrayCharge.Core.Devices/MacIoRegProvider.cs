@@ -33,7 +33,7 @@ public sealed partial class MacIoRegProvider : IDeviceProvider
         var now = DateTimeOffset.UtcNow;
 
         // Peripherals via ioreg
-        var ioText = await RunCommandAsync("ioreg", "-r -l -k BatteryPercent", ct).ConfigureAwait(false);
+        var ioText = await RunCommandAsync("ioreg", ct, "-r", "-l", "-k", "BatteryPercent").ConfigureAwait(false);
         if (!string.IsNullOrEmpty(ioText))
         {
             string? currentProduct = null;
@@ -65,7 +65,7 @@ public sealed partial class MacIoRegProvider : IDeviceProvider
         }
 
         // System battery via pmset
-        var pmText = await RunCommandAsync("pmset", "-g batt", ct).ConfigureAwait(false);
+        var pmText = await RunCommandAsync("pmset", ct, "-g", "batt").ConfigureAwait(false);
         if (!string.IsNullOrEmpty(pmText))
         {
             var m = PmsetRegex().Match(pmText);
@@ -98,26 +98,45 @@ public sealed partial class MacIoRegProvider : IDeviceProvider
 
     public void Reset() { }
 
-    private static async Task<string?> RunCommandAsync(string exe, string args, CancellationToken ct)
+    private static async Task<string?> RunCommandAsync(string exe, CancellationToken ct, params string[] args)
     {
-        try
+        using var proc = new Process
         {
-            using var proc = Process.Start(new ProcessStartInfo
+            StartInfo = new ProcessStartInfo
             {
                 FileName = exe,
-                Arguments = args,
                 RedirectStandardOutput = true,
+                RedirectStandardError = true,
                 UseShellExecute = false,
                 CreateNoWindow = true
-            });
-            if (proc is null) return null;
-            var output = await proc.StandardOutput.ReadToEndAsync(ct).ConfigureAwait(false);
-            await proc.WaitForExitAsync(ct).ConfigureAwait(false);
-            return output;
+            }
+        };
+        foreach (var arg in args)
+            proc.StartInfo.ArgumentList.Add(arg);
+
+        try
+        {
+            if (!proc.Start()) return null;
         }
-        catch
+        catch (System.ComponentModel.Win32Exception)
         {
             return null;
         }
+
+        var outputTask = proc.StandardOutput.ReadToEndAsync(ct);
+        var errorTask = proc.StandardError.ReadToEndAsync(ct);
+        try
+        {
+            await proc.WaitForExitAsync(ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            try { proc.Kill(entireProcessTree: true); } catch { }
+            throw;
+        }
+
+        var output = await outputTask.ConfigureAwait(false);
+        _ = await errorTask.ConfigureAwait(false);
+        return proc.ExitCode == 0 ? output : null;
     }
 }

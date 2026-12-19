@@ -58,6 +58,127 @@ public sealed class WindowsDeviceWatcher : IDisposable
     }
 }
 
+/// <summary>Receives Explorer's TaskbarCreated broadcast so the app can register its tray icons again.</summary>
+public sealed class WindowsShellWatcher : IDisposable
+{
+    private const uint WmNcDestroy = 0x0082;
+    private const uint WsPopup = 0x80000000;
+    private static readonly IntPtr HwndBroadcast = new(0xffff);
+
+    private readonly string _className = $"TrayChargeShellWatcher_{Guid.NewGuid():N}";
+    private readonly WndProcDelegate _wndProc;
+    private ushort _classAtom;
+    private IntPtr _window;
+    private uint _taskbarCreatedMessage;
+    private bool _disposed;
+
+    public event Action? ShellRestarted;
+
+    public WindowsShellWatcher()
+    {
+        _wndProc = WindowProc;
+        _taskbarCreatedMessage = RegisterWindowMessage("TaskbarCreated");
+        if (_taskbarCreatedMessage == 0)
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Could not register the TaskbarCreated message.");
+
+        var windowClass = new WndClassEx
+        {
+            Size = (uint)Marshal.SizeOf<WndClassEx>(),
+            WindowProc = Marshal.GetFunctionPointerForDelegate(_wndProc),
+            Instance = GetModuleHandle(null),
+            ClassName = _className
+        };
+
+        _classAtom = RegisterClassEx(ref windowClass);
+        if (_classAtom == 0)
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Could not register the tray recovery window class.");
+
+        // A hidden top-level window receives Explorer's HWND_BROADCAST message.
+        _window = CreateWindowEx(0, _className, "TrayCharge shell recovery", WsPopup,
+            0, 0, 0, 0, IntPtr.Zero, IntPtr.Zero, windowClass.Instance, IntPtr.Zero);
+        if (_window == IntPtr.Zero)
+        {
+            var error = Marshal.GetLastWin32Error();
+            UnregisterClass(_className, windowClass.Instance);
+            _classAtom = 0;
+            throw new System.ComponentModel.Win32Exception(error, "Could not create the tray recovery window.");
+        }
+    }
+
+    private IntPtr WindowProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam)
+    {
+        if (message == _taskbarCreatedMessage)
+            ShellRestarted?.Invoke();
+
+        if (message == WmNcDestroy)
+            _window = IntPtr.Zero;
+
+        return DefWindowProc(hwnd, message, wParam, lParam);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+
+        var instance = GetModuleHandle(null);
+        if (_window != IntPtr.Zero)
+        {
+            DestroyWindow(_window);
+            _window = IntPtr.Zero;
+        }
+        if (_classAtom != 0)
+        {
+            UnregisterClass(_className, instance);
+            _classAtom = 0;
+        }
+        GC.KeepAlive(_wndProc);
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct WndClassEx
+    {
+        public uint Size;
+        public uint Style;
+        public IntPtr WindowProc;
+        public int ClassExtra;
+        public int WindowExtra;
+        public IntPtr Instance;
+        public IntPtr Icon;
+        public IntPtr Cursor;
+        public IntPtr Background;
+        public string? MenuName;
+        public string ClassName;
+        public IntPtr SmallIcon;
+    }
+
+    private delegate IntPtr WndProcDelegate(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern ushort RegisterClassEx(ref WndClassEx windowClass);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr CreateWindowEx(uint exStyle, string className, string windowName, uint style,
+        int x, int y, int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DestroyWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool UnregisterClass(string className, IntPtr instance);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint RegisterWindowMessage(string message);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr DefWindowProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr GetModuleHandle(string? moduleName);
+}
+
 public static class WindowsContextProbe
 {
     private const int QUNS_BUSY = 2;

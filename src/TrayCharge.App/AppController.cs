@@ -23,6 +23,7 @@ public sealed class AppController : IDisposable
     public DateTimeOffset? MutedUntil { get; set; }
 
     public bool IsFullscreen { get; private set; }
+    public bool IsForegroundMaximized { get; private set; }
     public bool IsBatterySaver { get; private set; }
 
     private readonly Stack<string> _undoStack = new();
@@ -164,6 +165,9 @@ public sealed class AppController : IDisposable
 #if WINDOWS
         if (!Guard.IsSafeMode)
             TrayCharge.Devices.Windows.WindowsStartup.SetEnabled(Config.General.StartWithOS);
+#else
+        if (!Guard.IsSafeMode && StartupManager.IsSupported)
+            StartupManager.SetEnabled(Config.General.StartWithOS);
 #endif
 
         _ = Store.SaveAsync(Config);
@@ -238,10 +242,12 @@ public sealed class AppController : IDisposable
         {
 #if WINDOWS
             var fs = TrayCharge.Devices.Windows.WindowsContextProbe.IsFullscreenActive();
+            var maximized = TrayCharge.Devices.Windows.WindowsContextProbe.IsForegroundMaximized();
             var bs = TrayCharge.Devices.Windows.WindowsContextProbe.IsBatterySaverOn();
-            if (fs != IsFullscreen || bs != IsBatterySaver)
+            if (fs != IsFullscreen || maximized != IsForegroundMaximized || bs != IsBatterySaver)
             {
                 IsFullscreen = fs;
+                IsForegroundMaximized = maximized;
                 IsBatterySaver = bs;
                 ConfigChanged?.Invoke();
             }

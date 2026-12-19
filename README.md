@@ -22,11 +22,11 @@ packaging/linux/99-traycharge.rules   udev rules for non-root HID++ / dongle rea
 src/
   TrayCharge.Core.Config/     Schema v1, migrations, auto-repair, atomic saves, backups, presets, profile I/O
   TrayCharge.Core.Devices/    Unified Device model, DeviceManager (adaptive polling, stale retention, watchdog),
-                              DiagnosticsLog, SimulatedProvider, Linux sysfs, macOS ioreg, stubs
+                              DiagnosticsLog, SimulatedProvider, Linux sysfs + optional UPower CLI, macOS ioreg, stubs
   TrayCharge.Core.Safety/     CrashGuard, SafeModePolicy, AlertEngine, BatteryHealthLog (1 MB capped CSV)
   TrayCharge.Core.Tray/       SkiaSharp procedural IconRenderer, IconLibrary, CustomIconLoader, TooltipBuilder
   TrayCharge.Devices.Windows/ System battery, XInput, Windows.Gaming.Input, Bluetooth PnP, BLE GATT,
-                              DeviceWatcher, sleep/wake PowerModeChanged, fullscreen probe, startup registry
+                              DeviceWatcher, sleep/wake PowerModeChanged, fullscreen probe, startup registration
   TrayCharge.App/             Avalonia desktop app (TrayController, FlyoutWindow, SettingsWindow, AlertPresenter)
 tests/
   TrayCharge.Tests/           19 xUnit tests covering config, device manager, safety, and icon rendering
@@ -82,9 +82,11 @@ sudo udevadm control --reload-rules && sudo udevadm trigger
 | Blocky Settings UI, live preview banner, docked inspector, drag-and-drop groups, undo/revert | **Working (Windows build)** | Compiles cleanly; live theme/material switching implemented. |
 | Windows device providers (System Battery, XInput, Gaming.Input, BT PnP, BLE GATT) | **Working (Windows-verified)** | All 5 start & poll safely; 0 physical battery peripherals attached on test PC. |
 | Adaptive polling, stale retention, watchdog restart, idle CPU | **Working (verified)** | Unit-tested + 0.000 s idle CPU delta over 10 s in `--demo --minimized`. |
-| Linux `/sys/class/power_supply` provider | **Implemented, untested** | Written in `LinuxProviders.cs`; not yet run on Linux. |
+| Linux `/sys/class/power_supply` provider | **Implemented, untested** | Reads `capacity`, with `energy_now/full` and `charge_now/full` ratio fallbacks; not yet run on Linux. |
+| Linux UPower command-line provider | **Implemented, untested** | Reads `upower --dump` when the `upower` utility is installed; D-Bus integration remains open. |
 | macOS `ioreg` / `pmset` provider | **Implemented, untested** | Written in `MacIoRegProvider.cs`; not yet run on macOS. |
-| Explorer / shell restart (`TaskbarCreated`) recovery | **Untested** | Skipped during automated verification to avoid restarting the user's taskbar. |
+| Windows Explorer restart (`TaskbarCreated`) recovery | **Implemented, untested** | Hidden top-level window listens for the shell broadcast and rebuilds tray icons; runtime restart was not exercised. Linux panel restart recovery remains unimplemented. |
+| Start at login | **Implemented** | Windows current-user Run key, Linux XDG autostart entry, and macOS per-user LaunchAgent; all launch minimized. |
 | Vendor-specific HID protocols (Logitech HID++ 2.0, DualSense, DualShock 4, Switch Pro, AirPods) | **Stubbed** | Read-only allowlist interfaces & stubs in `IDeviceProvider.cs` (`TODO(M6)`). |
 | UPower / BlueZ D-Bus, CoreBluetooth, GameController | **Stubbed** | Interfaces & stubs with `TODO(M6)` notes. |
 | Custom `.svg` icon rasterization | **Stubbed** | `.png` supported; `.svg` logs fallback notice (`TODO(M3)`). |

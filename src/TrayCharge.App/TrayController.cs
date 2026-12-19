@@ -27,6 +27,9 @@ public sealed class TrayController : IDisposable
 
     private readonly DispatcherTimer _carouselTimer;
     private readonly DispatcherTimer _pulseTimer;
+#if WINDOWS
+    private readonly TrayCharge.Devices.Windows.WindowsShellWatcher? _shellWatcher;
+#endif
 
     public TrayController(
         AppController controller,
@@ -56,6 +59,22 @@ public sealed class TrayController : IDisposable
 
         _controller.DevicesUpdated += _ => Dispatcher.UIThread.Post(Refresh);
         _controller.ConfigChanged += () => Dispatcher.UIThread.Post(Refresh);
+
+#if WINDOWS
+        try
+        {
+            _shellWatcher = new TrayCharge.Devices.Windows.WindowsShellWatcher();
+            _shellWatcher.ShellRestarted += () => Dispatcher.UIThread.Post(() =>
+            {
+                _lastGroupSignature = "";
+                Refresh();
+            });
+        }
+        catch (Exception ex)
+        {
+            _controller.Log.Warn("ShellWatcher", $"Tray recovery watcher unavailable: {ex.Message}");
+        }
+#endif
 
         if (Application.Current?.PlatformSettings is { } ps)
             ps.ColorValuesChanged += (_, _) => Dispatcher.UIThread.Post(Refresh);
@@ -161,10 +180,16 @@ public sealed class TrayController : IDisposable
     private AppearanceConfig GetEffectiveAppearance()
     {
         var a = _controller.Config.Appearance;
+        var opacity = a.StateOpacity;
         if (_controller.IsFullscreen && a.Rules.DimInFullscreen)
+            opacity = Math.Min(opacity, 0.45);
+        if (_controller.IsForegroundMaximized)
+            opacity = Math.Min(opacity, a.Rules.MaximizedOpacity);
+
+        if (opacity < a.StateOpacity)
         {
             var copy = ConfigStore.Clone(_controller.Config).Appearance;
-            copy.StateOpacity = Math.Min(copy.StateOpacity, 0.45);
+            copy.StateOpacity = opacity;
             return copy;
         }
         return a;
@@ -278,6 +303,9 @@ public sealed class TrayController : IDisposable
     {
         _carouselTimer.Stop();
         _pulseTimer.Stop();
+#if WINDOWS
+        _shellWatcher?.Dispose();
+#endif
         foreach (var s in _slots) s.Dispose();
         _slots.Clear();
         foreach (var bmp in _iconCache.Values) bmp?.Dispose();

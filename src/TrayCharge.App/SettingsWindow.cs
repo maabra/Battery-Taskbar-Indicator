@@ -16,6 +16,8 @@ namespace TrayCharge.App;
 
 public sealed class SettingsWindow : Window
 {
+    private static readonly DataFormat<string> DeviceIdDataFormat = DataFormat.CreateStringApplicationFormat("traycharge-device-id");
+
     private readonly AppController _controller;
     private readonly IconRenderer _renderer = new();
     private readonly Action _restartApp;
@@ -492,9 +494,9 @@ public sealed class SettingsWindow : Window
             chip.PointerPressed += async (_, e) =>
             {
                 if (!e.GetCurrentPoint(chip).Properties.IsLeftButtonPressed) return;
-                var data = new DataObject();
-                data.Set("traycharge-device-id", d.Id);
-                await DragDrop.DoDragDrop(e, data, DragDropEffects.Copy);
+                var data = new DataTransfer();
+                data.Add(DataTransferItem.Create(DeviceIdDataFormat, d.Id));
+                await DragDrop.DoDragDropAsync(e, data, DragDropEffects.Copy);
             };
             pool.Children.Add(chip);
         }
@@ -635,7 +637,7 @@ public sealed class SettingsWindow : Window
             DragDrop.SetAllowDrop(card, true);
             card.AddHandler(DragDrop.DropEvent, (_, e) =>
             {
-                if (e.Data.Get("traycharge-device-id") is string did && !grp.DeviceIds.Contains(did))
+                if (e.DataTransfer.TryGetValue(DeviceIdDataFormat) is string did && !grp.DeviceIds.Contains(did))
                 {
                     _controller.PushUndoSnapshot();
                     grp.DeviceIds.Add(did);
@@ -713,12 +715,25 @@ public sealed class SettingsWindow : Window
             _controller.ApplyConfigLive();
         });
 
+        var maximizedOpacity = MakeSlider(0.0, 1.0, a.Rules.MaximizedOpacity, 0.05, v =>
+        {
+            a.Rules.MaximizedOpacity = v;
+            _controller.ApplyConfigLive();
+        });
+
         var tintPicker = new ColorPicker { Color = Color.TryParse(a.TintColor, out var tc) ? tc : Color.Parse("#12141A"), Width = 180 };
+        var tintUndoCaptured = false;
         tintPicker.ColorChanged += (_, e) =>
         {
+            if (!tintUndoCaptured)
+            {
+                _controller.PushUndoSnapshot();
+                tintUndoCaptured = true;
+            }
             a.TintColor = $"#{e.NewColor.R:X2}{e.NewColor.G:X2}{e.NewColor.B:X2}";
             _controller.ApplyConfigLive();
         };
+        tintPicker.LostFocus += (_, _) => tintUndoCaptured = false;
 
         panel.Children.Add(MakeCard("WINDOW MATERIAL (TRANSLUCENTTB-STYLE)",
             MakeRow("Material", matCombo),
@@ -730,6 +745,7 @@ public sealed class SettingsWindow : Window
             MakeToggle("Follow OS Light / Dark Theme", a.Rules.FollowOsTheme, v => { a.Rules.FollowOsTheme = v; _controller.ApplyConfigLive(); }),
             MakeToggle("Hide tray icons in fullscreen / game mode", a.Rules.HideIconsInFullscreen, v => { a.Rules.HideIconsInFullscreen = v; _controller.ApplyConfigLive(); }),
             MakeToggle("Dim tray icons in fullscreen / game mode", a.Rules.DimInFullscreen, v => { a.Rules.DimInFullscreen = v; _controller.ApplyConfigLive(); }),
+            MakeRow($"Maximized window icon opacity ({a.Rules.MaximizedOpacity:0.00})", maximizedOpacity),
             MakeToggle("Minimal polling on host battery saver", a.Rules.BatterySaverMinimal, v => { a.Rules.BatterySaverMinimal = v; _controller.ApplyConfigLive(); })));
 
         // Profile Export / Import
@@ -801,11 +817,18 @@ public sealed class SettingsWindow : Window
         var g = _controller.Config.General;
         var panel = new StackPanel { Spacing = 14 };
 
+        var startupLabel = OperatingSystem.IsWindows()
+            ? "Start with Windows (minimized)"
+            : OperatingSystem.IsLinux()
+                ? "Start at Linux login (minimized)"
+                : OperatingSystem.IsMacOS()
+                    ? "Start at macOS login (minimized)"
+                    : "Start with OS (unsupported on this platform)";
         var startupToggle = MakeToggle(
-            OperatingSystem.IsWindows() ? "Start with Windows (minimized)" : "Start with OS (Windows only)",
+            startupLabel,
             g.StartWithOS,
             v => { g.StartWithOS = v; _controller.ApplyConfigLive(); });
-        startupToggle.IsEnabled = OperatingSystem.IsWindows() && !_controller.IsSafeMode;
+        startupToggle.IsEnabled = (OperatingSystem.IsWindows() || StartupManager.IsSupported) && !_controller.IsSafeMode;
 
         panel.Children.Add(MakeCard("GENERAL",
             startupToggle,
@@ -892,11 +915,18 @@ public sealed class SettingsWindow : Window
         _inspectorPanel.Children.Add(new TextBlock { Text = $"ID: {d.Id}", FontSize = 10, Foreground = Brushes.Gray });
 
         var aliasBox = new TextBox { Text = ds.Alias ?? "", Watermark = "Custom alias" };
+        var aliasUndoCaptured = false;
         aliasBox.TextChanged += (_, _) =>
         {
+            if (!aliasUndoCaptured)
+            {
+                _controller.PushUndoSnapshot();
+                aliasUndoCaptured = true;
+            }
             ds.Alias = string.IsNullOrWhiteSpace(aliasBox.Text) ? null : aliasBox.Text;
             _controller.ApplyConfigLive();
         };
+        aliasBox.LostFocus += (_, _) => aliasUndoCaptured = false;
         _inspectorPanel.Children.Add(MakeRow("Alias", aliasBox));
         _inspectorPanel.Children.Add(MakeToggle("Hidden from tray", ds.Hidden, v => { ds.Hidden = v; _controller.ApplyConfigLive(); }));
 
@@ -913,11 +943,18 @@ public sealed class SettingsWindow : Window
         _inspectorPanel.Children.Add(new TextBlock { Text = "GROUP PROPERTIES", FontWeight = FontWeight.Bold, FontSize = 12 });
 
         var nameBox = new TextBox { Text = grp.Name };
+        var nameUndoCaptured = false;
         nameBox.TextChanged += (_, _) =>
         {
+            if (!nameUndoCaptured)
+            {
+                _controller.PushUndoSnapshot();
+                nameUndoCaptured = true;
+            }
             grp.Name = string.IsNullOrWhiteSpace(nameBox.Text) ? "Group" : nameBox.Text;
             _controller.ApplyConfigLive();
         };
+        nameBox.LostFocus += (_, _) => nameUndoCaptured = false;
         _inspectorPanel.Children.Add(MakeRow("Name", nameBox));
 
         var layoutCombo = new ComboBox { ItemsSource = Enum.GetValues<GroupLayout>(), SelectedItem = grp.Layout };
@@ -971,27 +1008,86 @@ public sealed class SettingsWindow : Window
     }
 
     private static StackPanel MakeRow(string label, Control control)
-        => new()
+    {
+        var title = new TextBlock
         {
-            Spacing = 3,
-            Children =
-            {
-                new TextBlock { Text = label, FontSize = 11, Foreground = new SolidColorBrush(Color.Parse("#D1D5DB")) },
-                control
-            }
+            Text = label,
+            FontSize = 11,
+            Foreground = new SolidColorBrush(Color.Parse("#D1D5DB"))
         };
 
-    private static ToggleSwitch MakeToggle(string label, bool value, Action<bool> onChanged)
+        if (control is Slider slider)
+        {
+            var open = label.IndexOf('(');
+            var close = label.LastIndexOf(')');
+            if (open >= 0 && close > open)
+            {
+                var inside = label[(open + 1)..close];
+                var numericLength = 0;
+                while (numericLength < inside.Length &&
+                       (char.IsDigit(inside[numericLength]) || inside[numericLength] is '.' or '-' or '+'))
+                    numericLength++;
+
+                if (numericLength > 0 && double.TryParse(inside[..numericLength],
+                        System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture, out _))
+                {
+                    var dot = inside[..numericLength].IndexOf('.');
+                    var decimals = dot >= 0 ? numericLength - dot - 1 : 0;
+                    var suffix = inside[numericLength..];
+                    slider.ValueChanged += (_, e) =>
+                    {
+                        var valueText = e.NewValue.ToString($"F{decimals}", System.Globalization.CultureInfo.InvariantCulture);
+                        title.Text = $"{label[..(open + 1)]}{valueText}{suffix}{label[close..]}";
+                    };
+                }
+            }
+        }
+
+        return new StackPanel
+        {
+            Spacing = 3,
+            Children = { title, control }
+        };
+    }
+
+    private ToggleSwitch MakeToggle(string label, bool value, Action<bool> onChanged)
     {
         var ts = new ToggleSwitch { Content = label, IsChecked = value, FontSize = 12 };
-        ts.IsCheckedChanged += (_, _) => onChanged(ts.IsChecked == true);
+        ts.IsCheckedChanged += (_, _) =>
+        {
+            _controller.PushUndoSnapshot();
+            onChanged(ts.IsChecked == true);
+        };
         return ts;
     }
 
-    private static Slider MakeSlider(double min, double max, double val, double tick, Action<double> onChanged)
+    private Slider MakeSlider(double min, double max, double val, double tick, Action<double> onChanged)
     {
         var s = new Slider { Minimum = min, Maximum = max, Value = Math.Clamp(val, min, max), TickFrequency = tick, IsSnapToTickEnabled = true };
-        s.ValueChanged += (_, e) => onChanged(e.NewValue);
+        var editOpen = false;
+        void BeginEdit()
+        {
+            if (editOpen) return;
+            _controller.PushUndoSnapshot();
+            editOpen = true;
+        }
+        void EndEdit() => editOpen = false;
+
+        s.PointerPressed += (_, _) => BeginEdit();
+        s.PointerReleased += (_, _) => EndEdit();
+        s.PointerCaptureLost += (_, _) => EndEdit();
+        s.KeyDown += (_, e) =>
+        {
+            if (e.Key is Key.Left or Key.Right or Key.Up or Key.Down)
+                BeginEdit();
+        };
+        s.KeyUp += (_, _) => EndEdit();
+        s.ValueChanged += (_, e) =>
+        {
+            BeginEdit();
+            onChanged(e.NewValue);
+        };
         return s;
     }
 
