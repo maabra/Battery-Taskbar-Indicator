@@ -77,6 +77,7 @@ public sealed class AppController : IDisposable
         providers.Add(new TrayCharge.Devices.Windows.VendorHidBatteryProvider(log));
 #endif
         providers.Add(new LinuxSysfsProvider());
+        providers.Add(new UPowerDBusProvider());
         providers.Add(new UPowerProvider());
         providers.Add(new BlueZProvider());
         providers.Add(new MacIoRegProvider());

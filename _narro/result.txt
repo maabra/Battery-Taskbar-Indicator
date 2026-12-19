@@ -1,7 +1,0 @@
-csc=C:\Program Files\dotnet\sdk\6.0.428\Roslyn\bincore\csc.dll
-refdir=C:\Program Files\dotnet\packs\Microsoft.NETCore.App.Ref\10.0.16\ref\net10.0
-rc=1
-STDOUT:
-_narro\Program.cs(5,30): error CS1061: 'Foo?' does not contain a definition for 'Percent' and no accessible extension method 'Percent' accepting a first argument of type 'Foo?' could be found (are you missing a using directive or an assembly reference?)
-
-STDERR:

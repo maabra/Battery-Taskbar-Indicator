@@ -30,6 +30,7 @@ public sealed class TrayController : IDisposable
 #if WINDOWS
     private readonly TrayCharge.Devices.Windows.WindowsShellWatcher? _shellWatcher;
 #endif
+    private readonly StatusNotifierWatcherMonitor? _watcherMonitor;
 
     public TrayController(
         AppController controller,
@@ -75,6 +76,19 @@ public sealed class TrayController : IDisposable
             _controller.Log.Warn("ShellWatcher", $"Tray recovery watcher unavailable: {ex.Message}");
         }
 #endif
+
+        // Linux: re-export tray icons when the panel/shell (StatusNotifierWatcher) restarts,
+        // which otherwise leaves the tray icons missing until the next settings change.
+        if (OperatingSystem.IsLinux())
+        {
+            _watcherMonitor = new StatusNotifierWatcherMonitor();
+            _watcherMonitor.WatcherRestarted += () => Dispatcher.UIThread.Post(() =>
+            {
+                _lastGroupSignature = "";
+                Refresh();
+            });
+            _watcherMonitor.Start();
+        }
 
         if (Application.Current?.PlatformSettings is { } ps)
             ps.ColorValuesChanged += (_, _) => Dispatcher.UIThread.Post(Refresh);
@@ -315,6 +329,7 @@ public sealed class TrayController : IDisposable
 #if WINDOWS
         _shellWatcher?.Dispose();
 #endif
+        _watcherMonitor?.Dispose();
         foreach (var s in _slots) s.Dispose();
         _slots.Clear();
         foreach (var bmp in _iconCache.Values) bmp?.Dispose();

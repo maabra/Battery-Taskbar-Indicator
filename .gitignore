@@ -7,4 +7,26 @@ obj/
 config.corrupt-*.json
 artifacts/
 examples/
+_apiprobe/
+
+# Local machine/user profile folders that must never be committed
 AppData/
+Microsoft/
+NuGet/
+Desktop/
+
+# Scratch probe/analysis folders from development sessions
+_probe/
+_probe2/
+_probe_themes/
+_narro/
+probe/
+_ref_batteryhub
+analyze*.py
+out.txt
+out2.txt
+testfail.txt
+_test_out.txt
+PORT_NOTES.md
+remaining-work.md
+task.md
