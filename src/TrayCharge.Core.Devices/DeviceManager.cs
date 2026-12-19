@@ -313,7 +313,8 @@ public sealed class DeviceManager : IDisposable
     {
         var now = _clock();
         var seenIds = new HashSet<string>(StringComparer.Ordinal);
-        var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // nameKey -> (first provider that claimed it, device Id).
+        var nameOwners = new Dictionary<string, (string Provider, string Id)>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var provider in _providers)
         {
@@ -322,8 +323,31 @@ public sealed class DeviceManager : IDisposable
             {
                 if (!seenIds.Add(d.Id)) continue;
                 var nameKey = $"{d.Category}:{d.Name}";
-                if (!seenNames.Add(nameKey)) continue;
 
+                if (nameOwners.TryGetValue(nameKey, out var owner))
+                {
+                    if (owner.Provider == provider.Name)
+                    {
+                        // Same provider reported two same-named devices (e.g. two
+                        // identical pads): keep both, they have distinct Ids.
+                        _devices[d.Id] = d with { IsConnected = true, LastSeen = now };
+                        continue;
+                    }
+
+                    // Cross-provider duplicate (same physical device seen by two
+                    // providers): keep the first Id for settings stability, but
+                    // prefer a reading that actually carries battery data — e.g.
+                    // XInput without battery info upgraded by Gaming.Input's report.
+                    if (_devices.TryGetValue(owner.Id, out var first) &&
+                        first.BatteryPct is null && d.BatteryPct.HasValue)
+                    {
+                        _devices[owner.Id] = d with { Id = owner.Id, IsConnected = true, LastSeen = now };
+                    }
+
+                    continue;
+                }
+
+                nameOwners[nameKey] = (provider.Name, d.Id);
                 _devices[d.Id] = d with { IsConnected = true, LastSeen = now };
             }
         }

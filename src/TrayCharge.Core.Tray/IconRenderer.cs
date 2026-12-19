@@ -116,6 +116,18 @@ public sealed class IconRenderer
             case IconStyle.SilhouetteBar:
                 DrawSilhouetteBar(canvas, rect, d, a, track, fg, aa, pulse);
                 break;
+            case IconStyle.Badge:
+                DrawBadge(canvas, rect, d, a, aa, pulse);
+                break;
+            case IconStyle.BadgeOutline:
+                DrawBadgeOutline(canvas, rect, d, a, aa, pulse);
+                break;
+            case IconStyle.SilhouetteNumeric:
+                DrawSilhouetteNumeric(canvas, rect, d, a, fg, aa, pulse);
+                break;
+            case IconStyle.SilhouetteRing:
+                DrawSilhouetteRing(canvas, rect, d, a, track, fg, aa, pulse);
+                break;
             default: // SolidBar
                 DrawSolidBattery(canvas, rect, d, a, track, aa, pulse);
                 break;
@@ -377,7 +389,171 @@ public sealed class IconRenderer
         DrawHorizontalBar(canvas, barArea, d, a, track, aa, pulse);
 
         if (d.ChargingState == ChargingState.Charging)
-            IconLibrary.DrawBolt(canvas, new SKRect(rect.Right - rect.Width * 0.45f, rect.Top, rect.Right, rect.Top + rect.Height * 0.48f), SKColors.Yellow, aa);
+            IconLibrary.DrawBolt(canvas, new SKRect(rect.Right - rect.Width * 0.45f, rect.Top, rect.Right, rect.Top + rect.Height * 0.48f), ResolveStateColor(d, a, pulse), aa);
+    }
+
+    /// <summary>
+    /// Blocky filled tile with the percentage inside, matching the "75" badge references.
+    /// Text color auto-flips (white on dark fills, black on light fills) for contrast.
+    /// </summary>
+    private static void DrawBadge(SKCanvas canvas, SKRect rect, Device d, AppearanceConfig a, bool aa, double pulse)
+    {
+        var r = Math.Min(a.CornerRadius, Math.Min(rect.Width, rect.Height) * 0.3f);
+        var color = ResolveStateColor(d, a, pulse);
+
+        using var fillPaint = MakeFillPaint(color, a, aa);
+        canvas.DrawRoundRect(rect, r, r, fillPaint);
+
+        var textColor = IsLight(color) ? SKColors.Black.WithAlpha(230) : SKColors.White.WithAlpha(235);
+        var text = d.BatteryPct.HasValue ? d.BatteryPct.Value.ToString() : "?";
+        var inset = new SKRect(rect.Left + rect.Width * 0.06f, rect.Top + rect.Height * 0.04f, rect.Right - rect.Width * 0.06f, rect.Bottom - rect.Height * 0.04f);
+        DrawFittedText(canvas, text, inset, textColor, a, aa, outlineWidth: 0);
+
+        if (d.ChargingState == ChargingState.Charging)
+            IconLibrary.DrawBolt(canvas, new SKRect(rect.Right - rect.Width * 0.42f, rect.Top + rect.Height * 0.06f, rect.Right - rect.Width * 0.04f, rect.Top + rect.Height * 0.52f), SKColors.White, aa);
+    }
+
+    /// <summary>Outlined tile variant: state-colored stroke and percentage, no fill.</summary>
+    private static void DrawBadgeOutline(SKCanvas canvas, SKRect rect, Device d, AppearanceConfig a, bool aa, double pulse)
+    {
+        var r = Math.Min(a.CornerRadius, Math.Min(rect.Width, rect.Height) * 0.3f);
+        var color = ResolveStateColor(d, a, pulse);
+
+        using var strokePaint = new SKPaint
+        {
+            Color = color,
+            Style = SKPaintStyle.Stroke,
+            StrokeWidth = Math.Max(1.5f, Math.Min(rect.Width, rect.Height) * 0.12f),
+            IsAntialias = true
+        };
+        canvas.DrawRoundRect(rect, r, r, strokePaint);
+
+        var text = d.BatteryPct.HasValue ? d.BatteryPct.Value.ToString() : "?";
+        var inset = new SKRect(rect.Left + rect.Width * 0.1f, rect.Top + rect.Height * 0.06f, rect.Right - rect.Width * 0.1f, rect.Bottom - rect.Height * 0.06f);
+        DrawFittedText(canvas, text, inset, color, a, aa);
+    }
+
+    /// <summary>
+    /// "One icon per device" look: category silhouette tinted by state above the percentage.
+    /// </summary>
+    private static void DrawSilhouetteNumeric(SKCanvas canvas, SKRect rect, Device d, AppearanceConfig a, SKColor fg, bool aa, double pulse)
+    {
+        var color = ResolveStateColor(d, a, pulse);
+        var glyphH = rect.Height * 0.58f;
+        var glyphArea = new SKRect(rect.Left + rect.Width * 0.08f, rect.Top, rect.Right - rect.Width * 0.08f, rect.Top + glyphH);
+
+        var glyphColor = d.IsConnected ? color : ParseColor(a.StateColors.Disconnected, fg);
+        using var glyphPaint = new SKPaint { Color = glyphColor, Style = SKPaintStyle.Fill, IsAntialias = aa };
+        IconLibrary.DrawCategoryGlyph(canvas, d.Category, glyphArea, glyphPaint);
+
+        var text = d.BatteryPct.HasValue ? d.BatteryPct.Value.ToString() : "?";
+        var textArea = new SKRect(rect.Left, rect.Top + glyphH - rect.Height * 0.04f, rect.Right, rect.Bottom);
+        DrawFittedText(canvas, text, textArea, d.IsConnected ? color : ParseColor(a.StateColors.Disconnected, fg), a, aa);
+    }
+
+    /// <summary>
+    /// Ring/arc gauge around the category silhouette, matching the dark-taskbar ring reference.
+    /// </summary>
+    private static void DrawSilhouetteRing(SKCanvas canvas, SKRect rect, Device d, AppearanceConfig a, SKColor track, SKColor fg, bool aa, double pulse)
+    {
+        var strokeW = Math.Max(2f, rect.Width * 0.16f);
+        var arcRect = new SKRect(rect.Left + strokeW / 2, rect.Top + strokeW / 2, rect.Right - strokeW / 2, rect.Bottom - strokeW / 2);
+        var color = ResolveStateColor(d, a, pulse);
+
+        using var trackPaint = new SKPaint { Color = track, Style = SKPaintStyle.Stroke, StrokeWidth = strokeW, IsAntialias = true };
+        canvas.DrawOval(arcRect, trackPaint);
+
+        var sweep = d.BatteryPct.HasValue ? 360f * Math.Clamp(d.BatteryPct.Value, 0, 100) / 100f : 90f;
+        using var fillPaint = new SKPaint { Color = color, Style = SKPaintStyle.Stroke, StrokeWidth = strokeW, StrokeCap = SKStrokeCap.Butt, IsAntialias = true };
+        canvas.DrawArc(arcRect, -90f, sweep, false, fillPaint);
+
+        var glyphHalf = rect.Width * 0.26f;
+        var glyphArea = new SKRect(rect.MidX - glyphHalf, rect.MidY - glyphHalf, rect.MidX + glyphHalf, rect.MidY + glyphHalf);
+        var glyphColor = d.IsConnected ? fg : ParseColor(a.StateColors.Disconnected, fg);
+        using var glyphPaint = new SKPaint { Color = glyphColor, Style = SKPaintStyle.Fill, IsAntialias = true };
+        IconLibrary.DrawCategoryGlyph(canvas, d.Category, glyphArea, glyphPaint);
+
+        if (d.ChargingState == ChargingState.Charging)
+            IconLibrary.DrawBolt(canvas, new SKRect(rect.Right - rect.Width * 0.42f, rect.Bottom - rect.Height * 0.5f, rect.Right - rect.Width * 0.02f, rect.Bottom - rect.Height * 0.06f), color, aa);
+    }
+
+    /// <summary>
+    /// Draws <paramref name="text"/> centered in <paramref name="area"/>, shrinking the font until it fits.
+    /// <paramref name="outlineWidth"/> overrides the global font outline (0 disables it), useful for
+    /// text drawn on top of solid fills where an outline would hurt legibility.
+    /// </summary>
+    private static void DrawFittedText(SKCanvas canvas, string text, SKRect area, SKColor color, AppearanceConfig a, bool aa, double outlineWidth = -1, SKColor? outlineColor = null)
+    {
+        var fontWeight = (SKFontStyleWeight)Math.Clamp(a.FontWeight, 100, 900);
+        using var typeface = SKTypeface.FromFamilyName(a.FontFamily, fontWeight, SKFontStyleWidth.Normal, SKFontStyleSlant.Upright) ?? SKTypeface.Default;
+        using var paint = new SKPaint
+        {
+            Color = color,
+            TextSize = Math.Max(5f, Math.Min((float)a.FontSize, area.Height)),
+            Typeface = typeface,
+            IsAntialias = aa,
+            TextAlign = SKTextAlign.Center
+        };
+
+        var bounds = new SKRect();
+        paint.MeasureText(text, ref bounds);
+        var maxW = Math.Max(2f, area.Width);
+        var maxH = Math.Max(2f, area.Height * (text.Length >= 3 ? 0.85f : 1.0f));
+        if (bounds.Width > maxW || bounds.Height > maxH)
+        {
+            var scale = Math.Min(maxW / Math.Max(bounds.Width, 0.01f), maxH / Math.Max(bounds.Height, 0.01f));
+            paint.TextSize = Math.Max(4f, paint.TextSize * scale * 0.98f);
+            paint.MeasureText(text, ref bounds);
+        }
+
+        var baseline = area.MidY - bounds.MidY;
+        if (a.PixelSnap) baseline = MathF.Round(baseline);
+
+        var ow = outlineWidth < 0 ? a.FontOutlineWidth : outlineWidth;
+        if (ow > 0)
+        {
+            using var outline = new SKPaint
+            {
+                Color = outlineColor ?? SKColors.Black.WithAlpha(180),
+                TextSize = paint.TextSize,
+                Typeface = typeface,
+                IsAntialias = paint.IsAntialias,
+                TextAlign = SKTextAlign.Center,
+                Style = SKPaintStyle.Stroke,
+                StrokeWidth = (float)ow
+            };
+            canvas.DrawText(text, area.MidX, baseline, outline);
+        }
+        canvas.DrawText(text, area.MidX, baseline, paint);
+    }
+
+    /// <summary>Approximate relative-luminance check used to pick contrasting badge text.</summary>
+    private static bool IsLight(SKColor c)
+        => (0.2126f * c.Red + 0.7152f * c.Green + 0.0722f * c.Blue) > 150f;
+
+    /// <summary>
+    /// Continuous red→orange→yellow→lime→green level ramp (sampled from the reference battery-color ramp).
+    /// </summary>
+    private static SKColor RampColor(int pct, AppearanceConfig a)
+    {
+        SKColor[] stops =
+        [
+            ParseColor(a.StateColors.RampRed, new SKColor(0xF0, 0x1D, 0x26)),
+            ParseColor(a.StateColors.RampOrange, new SKColor(0xF6, 0x7D, 0x20)),
+            ParseColor(a.StateColors.RampYellow, new SKColor(0xFA, 0xB0, 0x43)),
+            ParseColor(a.StateColors.RampLime, new SKColor(0xA9, 0xCF, 0x3C)),
+            ParseColor(a.StateColors.RampGreen, new SKColor(0x3A, 0xB3, 0x49)),
+        ];
+        var p = Math.Clamp(pct, 0, 100);
+        var segment = Math.Min(3, p / 25);
+        var t = (p - segment * 25) / 25f;
+        var c0 = stops[segment];
+        var c1 = stops[segment + 1];
+        return new SKColor(
+            (byte)Math.Round(c0.Red + (c1.Red - c0.Red) * t),
+            (byte)Math.Round(c0.Green + (c1.Green - c0.Green) * t),
+            (byte)Math.Round(c0.Blue + (c1.Blue - c0.Blue) * t),
+            c0.Alpha);
     }
 
     private static void DrawEmptyPlaceholder(SKCanvas canvas, SKRect rect, SKColor color, SKColor track, AppearanceConfig a, bool aa)
@@ -397,6 +573,8 @@ public sealed class IconRenderer
             c = ParseColor(a.StateColors.Unknown, new SKColor(156, 163, 175));
         else if (d.ChargingState == ChargingState.Charging)
             c = ParseColor(a.StateColors.Charging, new SKColor(0, 229, 255));
+        else if (a.StateColors.UseLevelRamp)
+            c = RampColor(d.BatteryPct.Value, a);
         else if (d.ChargingState == ChargingState.Full || d.BatteryPct.Value >= 85)
             c = ParseColor(a.StateColors.Full, new SKColor(61, 220, 132));
         else if (d.BatteryPct.Value <= 10)

@@ -52,7 +52,15 @@ public enum IconStyle
     Horizontal,
     Ring,
     Numeric,
-    SilhouetteBar
+    SilhouetteBar,
+    /// <summary>Blocky filled rounded-rect tile with the percentage inside (see "main example 3").</summary>
+    Badge,
+    /// <summary>Outlined rounded-rect tile with the percentage inside.</summary>
+    BadgeOutline,
+    /// <summary>Device silhouette above the percentage, both tinted by state ("one icon per device").</summary>
+    SilhouetteNumeric,
+    /// <summary>Ring/arc gauge around the device silhouette ("Dark taskbar" ring style).</summary>
+    SilhouetteRing
 }
 
 public sealed class TrayGroup
@@ -108,6 +116,14 @@ public sealed class StateColorsConfig
     public string Charging { get; set; } = "#00E5FF";
     public string Disconnected { get; set; } = "#6B7280";
     public string Unknown { get; set; } = "#9CA3AF";
+
+    /// <summary>When true, discharging devices are tinted by a continuous red→orange→yellow→lime→green level ramp instead of the banded state colors.</summary>
+    public bool UseLevelRamp { get; set; }
+    public string RampRed { get; set; } = "#F01D26";
+    public string RampOrange { get; set; } = "#F67D20";
+    public string RampYellow { get; set; } = "#FAB043";
+    public string RampLime { get; set; } = "#A9CF3C";
+    public string RampGreen { get; set; } = "#3AB349";
 }
 
 public sealed class DynamicRulesConfig

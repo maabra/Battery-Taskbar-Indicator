@@ -138,6 +138,77 @@ public sealed class TrayTests
         Assert.True(tip.Length <= TooltipBuilder.WindowsMaxLength);
     }
 
+    [Fact]
+    public void ResolveStateColor_LevelRamp_InterpolatesRedToGreen()
+    {
+        var appearance = new AppearanceConfig { StateColors = { UseLevelRamp = true } };
+
+        var low = IconRenderer.ResolveStateColor(
+            new Device { Id = "a", Name = "RampLow", BatteryPct = 0, IsConnected = true, ChargingState = ChargingState.Discharging }, appearance);
+        var mid = IconRenderer.ResolveStateColor(
+            new Device { Id = "b", Name = "RampMid", BatteryPct = 50, IsConnected = true, ChargingState = ChargingState.Discharging }, appearance);
+        var high = IconRenderer.ResolveStateColor(
+            new Device { Id = "c", Name = "RampHigh", BatteryPct = 100, IsConnected = true, ChargingState = ChargingState.Discharging }, appearance);
+
+        // 0% is the ramp red stop, 100% the ramp green stop, 50% is yellow (red+green, little blue).
+        Assert.Equal((byte)0xF0, low.Red);
+        Assert.Equal((byte)0xB3, high.Green);
+        Assert.True(mid.Red > mid.Green && mid.Green > mid.Blue, $"50% should be ramp yellow, got {mid}");
+    }
+
+    [Fact]
+    public void ResolveStateColor_LevelRamp_DoesNotOverrideDisconnectedOrUnknown()
+    {
+        var appearance = new AppearanceConfig { StateColors = { UseLevelRamp = true } };
+
+        var offline = IconRenderer.ResolveStateColor(
+            new Device { Id = "a", Name = "Offline", BatteryPct = 90, IsConnected = false }, appearance);
+        var unknown = IconRenderer.ResolveStateColor(
+            new Device { Id = "b", Name = "Unknown", BatteryPct = null, IsConnected = true }, appearance);
+
+        Assert.NotEqual(IconRenderer.ParseColor(appearance.StateColors.RampGreen, SKColors.Green), offline);
+        Assert.NotEqual(IconRenderer.ParseColor(appearance.StateColors.RampGreen, SKColors.Green), unknown);
+    }
+
+    [Fact]
+    public void IconRenderer_Badge_FlipsTextColorForContrast()
+    {
+        var renderer = new IconRenderer();
+        var appearance = new AppearanceConfig { Padding = 0, FontWeight = 800 };
+
+        // Full green is a light fill (black text); critical red is dark (white text).
+        var lightFill = new Device { Id = "a", Name = "M", Category = DeviceCategory.Mouse, BatteryPct = 95, ChargingState = ChargingState.Full };
+        var darkFill = new Device { Id = "b", Name = "M", Category = DeviceCategory.Mouse, BatteryPct = 5, ChargingState = ChargingState.Discharging };
+
+        using var lightBmp = renderer.Render(
+            new TrayGroup { Name = "L", Layout = GroupLayout.Single, Style = IconStyle.Badge }, [lightFill], appearance, 32);
+        using var darkBmp = renderer.Render(
+            new TrayGroup { Name = "D", Layout = GroupLayout.Single, Style = IconStyle.Badge }, [darkFill], appearance, 32);
+
+        var lightCenter = lightBmp.GetPixel(16, 16);
+        var darkCenter = darkBmp.GetPixel(16, 16);
+        Assert.NotEqual((uint)lightCenter, (uint)darkCenter);
+        Assert.True(CountVisiblePixels(lightBmp) > 0);
+        Assert.True(CountVisiblePixels(darkBmp) > 0);
+    }
+
+    [Theory]
+    [InlineData(100)]
+    [InlineData(8)]
+    public void IconRenderer_Badge_ThreeDigitTextStillFits(int pct)
+    {
+        var renderer = new IconRenderer();
+        var device = new Device { Id = "a", Name = "M", Category = DeviceCategory.Mouse, BatteryPct = pct };
+
+        foreach (var style in new[] { IconStyle.Badge, IconStyle.BadgeOutline, IconStyle.SilhouetteNumeric })
+        {
+            using var bmp = renderer.Render(
+                new TrayGroup { Name = "S", Layout = GroupLayout.Single, Style = style }, [device], new AppearanceConfig(), 16);
+            Assert.Equal(16, bmp.Width);
+            Assert.True(CountVisiblePixels(bmp) > 0);
+        }
+    }
+
     private static int CountVisiblePixels(SKBitmap bmp)
     {
         var count = 0;

@@ -746,6 +746,12 @@ public sealed class SettingsWindow : Window
             MakeColorRow("Charging", colors.Charging, value => colors.Charging = value),
             MakeColorRow("Disconnected", colors.Disconnected, value => colors.Disconnected = value),
             MakeColorRow("Unknown", colors.Unknown, value => colors.Unknown = value),
+            MakeToggle("Continuous level ramp (red→orange→yellow→lime→green)", colors.UseLevelRamp, v => { colors.UseLevelRamp = v; _controller.ApplyConfigLive(); }),
+            MakeColorRow("Ramp 0%", colors.RampRed, value => colors.RampRed = value),
+            MakeColorRow("Ramp 25%", colors.RampOrange, value => colors.RampOrange = value),
+            MakeColorRow("Ramp 50%", colors.RampYellow, value => colors.RampYellow = value),
+            MakeColorRow("Ramp 75%", colors.RampLime, value => colors.RampLime = value),
+            MakeColorRow("Ramp 100%", colors.RampGreen, value => colors.RampGreen = value),
             MakeRow($"Icon State Opacity ({a.StateOpacity:0.00})", stateOpacity),
             MakeToggle("Animate charging pulse", a.AnimateCharging, v => { a.AnimateCharging = v; _controller.ApplyConfigLive(); })));
 

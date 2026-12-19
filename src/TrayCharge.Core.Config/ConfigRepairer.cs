@@ -70,6 +70,11 @@ public static partial class ConfigRepairer
         sc.Charging = FixColor(sc.Charging, "#00E5FF", "stateColors.charging", repairs);
         sc.Disconnected = FixColor(sc.Disconnected, "#6B7280", "stateColors.disconnected", repairs);
         sc.Unknown = FixColor(sc.Unknown, "#9CA3AF", "stateColors.unknown", repairs);
+        sc.RampRed = FixColor(sc.RampRed, "#F01D26", "stateColors.rampRed", repairs);
+        sc.RampOrange = FixColor(sc.RampOrange, "#F67D20", "stateColors.rampOrange", repairs);
+        sc.RampYellow = FixColor(sc.RampYellow, "#FAB043", "stateColors.rampYellow", repairs);
+        sc.RampLime = FixColor(sc.RampLime, "#A9CF3C", "stateColors.rampLime", repairs);
+        sc.RampGreen = FixColor(sc.RampGreen, "#3AB349", "stateColors.rampGreen", repairs);
 
         if (string.IsNullOrWhiteSpace(a.FontFamily) || !fontExists(a.FontFamily))
         {

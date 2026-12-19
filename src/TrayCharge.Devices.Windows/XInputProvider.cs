@@ -22,33 +22,70 @@ public sealed class XInputProvider : IDeviceProvider
         if (!IsSupported) return Task.FromResult<IReadOnlyList<Device>>(list);
 
         var now = DateTimeOffset.UtcNow;
+
+        // Best-effort real names for XInput slots via the legacy Gamepad API, so
+        // third-party pads (e.g. FlyDigit) show as themselves instead of
+        // "Xbox Controller #N". Index order normally matches XInput slots.
+        var slotNames = new List<string>();
+        try
+        {
+            foreach (var pad in Windows.Gaming.Input.Gamepad.Gamepads)
+                slotNames.Add(pad.DisplayName ?? string.Empty);
+        }
+        catch
+        {
+            // Legacy Gamepad API unavailable; fall back to slot numbering.
+        }
+
         for (uint i = 0; i < 4; i++)
         {
             ct.ThrowIfCancellationRequested();
             try
             {
                 if (XInputGetState(i, out _) != 0) continue;
-                if (XInputGetBatteryInformation(i, BatteryDevtypeGamepad, out var info) != 0) continue;
-                if (info.BatteryType == BatteryTypeDisconnected) continue;
 
-                var isWired = info.BatteryType == BatteryTypeWired;
-                int? pct = info.BatteryLevel switch
+                int? pct = null;
+                var charging = ChargingState.Unknown;
+                var isWired = false;
+
+                // Battery info is optional: many third-party XInput pads (FlyDigit,
+                // PowerA, etc.) fail XInputGetBatteryInformation or report
+                // "disconnected" even while working. The controller is still shown,
+                // just without a percentage, and the DeviceManager merge upgrades
+                // the entry if another provider has a real reading.
+                if (XInputGetBatteryInformation(i, BatteryDevtypeGamepad, out var info) == 0)
                 {
-                    0 => 5,
-                    1 => 30,
-                    2 => 65,
-                    3 => 100,
-                    _ => null
-                };
+                    if (info.BatteryType == BatteryTypeWired)
+                    {
+                        isWired = true;
+                        pct = 100;
+                        charging = ChargingState.Charging;
+                    }
+                    else if (info.BatteryType != BatteryTypeDisconnected)
+                    {
+                        pct = info.BatteryLevel switch
+                        {
+                            0 => 5,
+                            1 => 30,
+                            2 => 65,
+                            3 => 100,
+                            _ => null
+                        };
+                        charging = ChargingState.Discharging;
+                    }
+                }
 
-                var name = $"Xbox Controller #{i + 1}";
+                var name = i < slotNames.Count && !string.IsNullOrWhiteSpace(slotNames[(int)i])
+                    ? slotNames[(int)i]
+                    : $"Controller #{i + 1}";
+
                 list.Add(new Device
                 {
                     Id = DeviceFingerprint.Compute(DeviceCategory.Gamepad, "045e", "xinput", $"slot-{i}"),
                     Name = name,
                     Category = DeviceCategory.Gamepad,
-                    BatteryPct = isWired ? 100 : pct,
-                    ChargingState = isWired ? ChargingState.Charging : ChargingState.Discharging,
+                    BatteryPct = pct,
+                    ChargingState = charging,
                     ConnectionType = isWired ? ConnectionType.UsbWired : ConnectionType.HidWireless24Ghz,
                     LastSeen = now,
                     IsConnected = true,

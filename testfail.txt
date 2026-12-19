@@ -1,0 +1,21 @@
+  Determining projects to restore...
+  All projects are up-to-date for restore.
+  TrayCharge.Core.Devices -> C:\Users\Abra PC\Battery-Taskbar-Indicator\src\TrayCharge.Core.Devices\bin\Release\net10.0\TrayCharge.Core.Devices.dll
+  TrayCharge.Core.Config -> C:\Users\Abra PC\Battery-Taskbar-Indicator\src\TrayCharge.Core.Config\bin\Release\net10.0\TrayCharge.Core.Config.dll
+  TrayCharge.Core.Safety -> C:\Users\Abra PC\Battery-Taskbar-Indicator\src\TrayCharge.Core.Safety\bin\Release\net10.0\TrayCharge.Core.Safety.dll
+  TrayCharge.Core.Tray -> C:\Users\Abra PC\Battery-Taskbar-Indicator\src\TrayCharge.Core.Tray\bin\Release\net10.0\TrayCharge.Core.Tray.dll
+  TrayCharge.Tests -> C:\Users\Abra PC\Battery-Taskbar-Indicator\tests\TrayCharge.Tests\bin\Release\net10.0\TrayCharge.Tests.dll
+Test run for C:\Users\Abra PC\Battery-Taskbar-Indicator\tests\TrayCharge.Tests\bin\Release\net10.0\TrayCharge.Tests.dll (.NETCoreApp,Version=v10.0)
+A total of 1 test files matched the specified pattern.
+[xUnit.net 00:00:00.20]     TrayCharge.Tests.TrayTests.ResolveStateColor_LevelRamp_InterpolatesRedToGreen [FAIL]
+  Failed TrayCharge.Tests.TrayTests.ResolveStateColor_LevelRamp_InterpolatesRedToGreen [9 ms]
+  Error Message:
+   Assert.Equal() Failure: Values differ
+Expected: 58
+Actual:   179
+  Stack Trace:
+     at TrayCharge.Tests.TrayTests.ResolveStateColor_LevelRamp_InterpolatesRedToGreen() in C:\Users\Abra PC\Battery-Taskbar-Indicator\tests\TrayCharge.Tests\TrayTests.cs:line 155
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+
+Failed!  - Failed:     1, Passed:     0, Skipped:     0, Total:     1, Duration: 22 ms - TrayCharge.Tests.dll (net10.0)

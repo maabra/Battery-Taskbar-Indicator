@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "general": {
+    "startWithOS": false,
+    "startMinimized": false,
+    "demoDevices": false,
+    "basePollMs": 30000,
+    "staleGraceMinutes": 30,
+    "language": "en"
+  },
+  "devices": {},
+  "groups": [],
+  "appearance": {
+    "material": "Mica",
+    "tintColor": "#12141A",
+    "tintOpacity": 0.85,
+    "padding": 1,
+    "offsetX": 0,
+    "cornerRadius": 2,
+    "strokeWidth": 1,
+    "glowStrength": 0,
+    "fontFamily": "Inter",
+    "fontWeight": 700,
+    "fontSize": 9,
+    "fontOutlineWidth": 1,
+    "pixelSnap": true,
+    "stateColors": {
+      "full": "#3DDC84",
+      "normal": "#3DA5FF",
+      "low": "#FFB020",
+      "critical": "#FF4D4F",
+      "charging": "#00E5FF",
+      "disconnected": "#6B7280",
+      "unknown": "#9CA3AF",
+      "useLevelRamp": false,
+      "rampRed": "#F01D26",
+      "rampOrange": "#F67D20",
+      "rampYellow": "#FAB043",
+      "rampLime": "#A9CF3C",
+      "rampGreen": "#3AB349"
+    },
+    "stateOpacity": 1,
+    "animateCharging": true,
+    "presetName": "Blocky Industrial",
+    "rules": {
+      "followOsTheme": true,
+      "hideIconsInFullscreen": false,
+      "dimInFullscreen": true,
+      "maximizedOpacity": 0.95,
+      "batterySaverMinimal": true
+    }
+  },
+  "alerts": {
+    "warning": 20,
+    "critical": 10,
+    "emergency": 5,
+    "sound": true,
+    "quietHours": {
+      "enabled": false,
+      "start": "23:00",
+      "end": "07:00"
+    },
+    "suppressInFullscreen": true,
+    "overchargeReminderMinutes": 120,
+    "drainPctIn5Min": 20,
+    "stuckReadingHours": 12
+  }
+}

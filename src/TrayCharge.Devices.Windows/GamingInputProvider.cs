@@ -44,11 +44,15 @@ public sealed class GamingInputProvider : IDeviceProvider, IDisposable
                 // Skip Xbox controllers already covered by XInput
                 if (name.Contains("xbox", StringComparison.OrdinalIgnoreCase)) continue;
 
+                // Battery reports are not available for every controller — many
+                // third-party pads (e.g. FlyDigit in XInput/dongle mode) expose no
+                // WinRT battery report. Still show the controller; the DeviceManager
+                // merge prefers whichever provider actually has a battery reading.
                 var report = pad.TryGetBatteryReport();
-                if (report is null) continue;
 
                 int? pct = null;
-                if (report.RemainingCapacityInMilliwattHours.HasValue &&
+                if (report is not null &&
+                    report.RemainingCapacityInMilliwattHours.HasValue &&
                     report.FullChargeCapacityInMilliwattHours is > 0)
                 {
                     pct = Math.Clamp((int)Math.Round(
@@ -56,13 +60,15 @@ public sealed class GamingInputProvider : IDeviceProvider, IDisposable
                         report.FullChargeCapacityInMilliwattHours.Value), 0, 100);
                 }
 
-                var charging = report.Status switch
-                {
-                    BatteryStatus.Charging => ChargingState.Charging,
-                    BatteryStatus.Discharging => ChargingState.Discharging,
-                    BatteryStatus.Idle => ChargingState.Full,
-                    _ => ChargingState.Unknown
-                };
+                var charging = report is null
+                    ? ChargingState.Unknown
+                    : report.Status switch
+                    {
+                        BatteryStatus.Charging => ChargingState.Charging,
+                        BatteryStatus.Discharging => ChargingState.Discharging,
+                        BatteryStatus.Idle => ChargingState.Full,
+                        _ => ChargingState.Unknown
+                    };
 
                 list.Add(new Device
                 {
