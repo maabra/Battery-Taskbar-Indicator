@@ -36,6 +36,10 @@ public sealed class AppController : IDisposable
 #endif
 
     public event Action? ConfigChanged;
+
+    /// <summary>Raised on the polling thread whenever fullscreen/maximized context changes.</summary>
+    public event Action? ContextChanged;
+
     public event Action<IReadOnlyList<Device>>? DevicesUpdated;
     public event Action<Alert>? AlertRaised;
 
@@ -98,6 +102,10 @@ public sealed class AppController : IDisposable
         };
 
         DeviceManager.DevicesChanged += OnDevicesChanged;
+
+#if OSX
+        TrayCharge.Core.Devices.MacContextProbe.Diagnostics = Log;
+#endif
     }
 
     public void Start()
@@ -259,6 +267,7 @@ public sealed class AppController : IDisposable
                 IsForegroundMaximized = maximized;
                 IsBatterySaver = bs;
                 ConfigChanged?.Invoke();
+                ContextChanged?.Invoke();
             }
 #else
             // On Linux the probe returns null when the window state is unknown (Wayland-only
@@ -272,6 +281,21 @@ public sealed class AppController : IDisposable
                     if (fs.HasValue) IsFullscreen = fs.Value;
                     if (maximized.HasValue) IsForegroundMaximized = maximized.Value;
                     ConfigChanged?.Invoke();
+                    ContextChanged?.Invoke();
+                }
+            }
+            else if (OperatingSystem.IsMacOS())
+            {
+                // Same unknown-state-safe contract as Linux: the probe returns null when
+                // window state cannot be determined (owner info withheld, no window server).
+                var fs = TrayCharge.Core.Devices.MacContextProbe.IsFullscreenActive();
+                var maximized = TrayCharge.Core.Devices.MacContextProbe.IsForegroundMaximized();
+                if ((fs ?? IsFullscreen) != IsFullscreen || (maximized ?? IsForegroundMaximized) != IsForegroundMaximized)
+                {
+                    if (fs.HasValue) IsFullscreen = fs.Value;
+                    if (maximized.HasValue) IsForegroundMaximized = maximized.Value;
+                    ConfigChanged?.Invoke();
+                    ContextChanged?.Invoke();
                 }
             }
 #endif

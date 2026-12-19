@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 using TrayCharge.Core.Devices;
 using TrayCharge.Core.Tray;
 
@@ -115,9 +116,32 @@ public sealed class FlyoutWindow : Window
         Opened += (_, _) =>
         {
             MaterialHelper.Apply(this, _controller.Config.Appearance);
+            ApplyContextOpacity();
             Refresh();
             PositionNearTray();
         };
+
+        _controller.ContextChanged += OnContextChanged;
+        Closed += (_, _) => _controller.ContextChanged -= OnContextChanged;
+    }
+
+    private void OnContextChanged() => Dispatcher.UIThread.Post(ApplyContextOpacity);
+
+    /// <summary>
+    /// Context-aware flyout opacity rules: the flyout dims while a fullscreen app is in
+    /// the foreground (when configured) and follows <c>Rules.MaximizedOpacity</c> for
+    /// zoomed windows — mirroring the tray-icon dimming so flyout and icons stay in sync
+    /// on Windows, Linux, and macOS.
+    /// </summary>
+    public void ApplyContextOpacity()
+    {
+        var rules = _controller.Config.Appearance.Rules;
+        var opacity = 1.0;
+        if (_controller.IsFullscreen && rules.DimInFullscreen)
+            opacity = Math.Min(opacity, 0.8);
+        if (_controller.IsForegroundMaximized)
+            opacity = Math.Min(opacity, Math.Clamp(rules.MaximizedOpacity, 0.5, 1.0));
+        Opacity = opacity;
     }
 
     public void Refresh()
