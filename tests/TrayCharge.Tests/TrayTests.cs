@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using SkiaSharp;
 using TrayCharge.Core.Config;
 using TrayCharge.Core.Devices;
@@ -200,7 +201,7 @@ public sealed class TrayTests
         var renderer = new IconRenderer();
         var device = new Device { Id = "a", Name = "M", Category = DeviceCategory.Mouse, BatteryPct = pct };
 
-        foreach (var style in new[] { IconStyle.Badge, IconStyle.BadgeOutline, IconStyle.SilhouetteNumeric })
+        foreach (var style in new[] { IconStyle.Badge, IconStyle.SilhouetteNumeric })
         {
             using var bmp = renderer.Render(
                 new TrayGroup { Name = "S", Layout = GroupLayout.Single, Style = style }, [device], new AppearanceConfig(), 16);
@@ -216,6 +217,65 @@ public sealed class TrayTests
         for (var x = 0; x < bmp.Width; x++)
             if (bmp.GetPixel(x, y).Alpha > 0) count++;
         return count;
+    }
+
+    [Fact]
+    public void RenderDeviceGlyphGallery_WritesPreviewPng()
+    {
+        // Contact sheet: every device category × the styles that support device shapes,
+        // plus a plain-battery reference row for comparison.
+        var renderer = new IconRenderer();
+        var styles = new[]
+        {
+            IconStyle.SolidBar, IconStyle.Vertical, IconStyle.Horizontal, IconStyle.Ring,
+            IconStyle.Numeric, IconStyle.SilhouetteRing, IconStyle.SilhouetteNumeric,
+            IconStyle.TaskbarMinimal, IconStyle.Win11
+        };
+        var categories = Enum.GetValues<DeviceCategory>();
+
+        // Rows = styles (+1 reference row of plain batteries), columns = categories.
+        const int cell = 56, gap = 6;
+        var width = categories.Length * (cell + gap) + gap;
+        var height = (styles.Length + 1) * (cell + gap) + gap;
+        using var sheet = new SKBitmap(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul));
+        using (var canvas = new SKCanvas(sheet))
+        {
+            canvas.Clear(new SKColor(0x14, 0x16, 0x1C));
+            var app = new AppearanceConfig { StateColors = { UseLevelRamp = true } };
+
+            for (var c = 0; c < categories.Length; c++)
+            {
+                for (var s = 0; s <= styles.Length; s++)
+                {
+                    // Last row: plain battery (UseDeviceIcon = false) as reference.
+                    var dev = new Device
+                    {
+                        Id = $"g{c}", Name = categories[c].ToString(),
+                        Category = categories[c], BatteryPct = 65
+                    };
+                    var style = s < styles.Length ? styles[s] : IconStyle.SolidBar;
+                    var group = new TrayGroup
+                    {
+                        Name = "G", Layout = GroupLayout.Single, Style = style,
+                        UseDeviceIcon = s < styles.Length
+                    };
+                    using var bmp = renderer.Render(group, [dev], app, cell);
+                    var x = gap + c * (cell + gap);
+                    var y = gap + s * (cell + gap);
+                    canvas.DrawBitmap(bmp, new SKRect(x, y, x + cell, y + cell));
+                }
+            }
+        }
+
+        var dir = AppContext.BaseDirectory;
+        while (dir is not null && !Directory.Exists(Path.Combine(dir, "src")))
+            dir = Path.GetDirectoryName(dir);
+        dir = Path.Combine(dir ?? AppContext.BaseDirectory, "artifacts", "preview");
+        Directory.CreateDirectory(dir);
+        using var img = SKImage.FromBitmap(sheet);
+        using var data = img.Encode(SKEncodedImageFormat.Png, 100);
+        File.WriteAllBytes(Path.Combine(dir, "device-glyphs-gallery.png"), data.ToArray());
+        Assert.True(File.Exists(Path.Combine(dir, "device-glyphs-gallery.png")));
     }
 
     [Fact]
@@ -274,7 +334,6 @@ public sealed class TrayTests
     [Theory]
     [InlineData(IconStyle.Numeric)]
     [InlineData(IconStyle.Badge)]
-    [InlineData(IconStyle.BadgeOutline)]
     [InlineData(IconStyle.SilhouetteNumeric)]
     [InlineData(IconStyle.TaskbarMinimal)]
     public void ShowPercentFalse_ChangesTextCentricStyles(IconStyle style)
@@ -291,7 +350,7 @@ public sealed class TrayTests
 
     [Theory]
     [InlineData(IconStyle.SolidBar)]
-    [InlineData(IconStyle.Segmented)]
+    [InlineData(IconStyle.SilhouetteBar)]
     [InlineData(IconStyle.Vertical)]
     [InlineData(IconStyle.Horizontal)]
     [InlineData(IconStyle.Ring)]
@@ -326,6 +385,138 @@ public sealed class TrayTests
     {
         using var img = SKImage.FromBitmap(bmp);
         return img.Encode(SKEncodedImageFormat.Png, 100).ToArray();
+    }
+
+    // ---------- Device-shaped icons ----------
+
+    [Theory]
+    [InlineData(IconStyle.SolidBar)]
+    [InlineData(IconStyle.Vertical)]
+    [InlineData(IconStyle.Ring)]
+    [InlineData(IconStyle.SilhouetteRing)]
+    [InlineData(IconStyle.SilhouetteNumeric)]
+    public void DeviceShapes_EveryCategory_RendersVisiblePixels(IconStyle style)
+    {
+        var renderer = new IconRenderer();
+        var appearance = new AppearanceConfig();
+
+        foreach (var category in Enum.GetValues<DeviceCategory>())
+        {
+            var dev = new Device { Id = "d", Name = "Dev", Category = category, BatteryPct = 55 };
+            var group = new TrayGroup { Name = "G", Layout = GroupLayout.Single, Style = style, UseDeviceIcon = true };
+            using var bmp = renderer.Render(group, [dev], appearance, 32);
+            Assert.Equal(32, bmp.Width);
+            Assert.True(CountVisiblePixels(bmp) > 0, $"Empty device-shape render for {category}/{style}");
+        }
+    }
+
+    [Fact]
+    public void DeviceShapes_GlyphDiffersFromBatteryFallback_ExceptOther()
+    {
+        // Known categories must draw a distinct glyph instead of the plain battery;
+        // "Other" has no glyph and must fall back to the battery drawing.
+        // (Silhouette* styles are already device-aware, so the flag changes nothing there.)
+        var renderer = new IconRenderer();
+        var appearance = new AppearanceConfig();
+
+        foreach (var style in new[] { IconStyle.SolidBar, IconStyle.Vertical, IconStyle.Ring })
+        foreach (var category in Enum.GetValues<DeviceCategory>())
+        {
+            var dev = new Device { Id = "d", Name = "Dev", Category = category, BatteryPct = 55 };
+            var shaped = new TrayGroup { Name = "G", Layout = GroupLayout.Single, Style = style, UseDeviceIcon = true };
+            var plain = new TrayGroup { Name = "G", Layout = GroupLayout.Single, Style = style, UseDeviceIcon = false };
+
+            using var a = renderer.Render(shaped, [dev], appearance, 32);
+            using var b = renderer.Render(plain, [dev], appearance, 32);
+
+            if (category == DeviceCategory.Other)
+                Assert.Equal(Encode(b), Encode(a));
+            else
+                Assert.NotEqual(Encode(b), Encode(a));
+        }
+
+        // Silhouette styles ignore the toggle — they already draw device silhouettes.
+        foreach (var style in new[] { IconStyle.SilhouetteBar, IconStyle.SilhouetteRing, IconStyle.SilhouetteNumeric })
+        {
+            var dev = new Device { Id = "d", Name = "Dev", Category = DeviceCategory.Mouse, BatteryPct = 55 };
+            var shaped = new TrayGroup { Name = "G", Layout = GroupLayout.Single, Style = style, UseDeviceIcon = true };
+            var plain = new TrayGroup { Name = "G", Layout = GroupLayout.Single, Style = style, UseDeviceIcon = false };
+            using var a = renderer.Render(shaped, [dev], appearance, 32);
+            using var b = renderer.Render(plain, [dev], appearance, 32);
+            Assert.Equal(Encode(b), Encode(a));
+        }
+    }
+
+    [Fact]
+    public void DeviceShapes_BothEarbuds_DifferFromEachOther()
+    {
+        // Left and right buds are mirrored, so their icons must not be identical.
+        var renderer = new IconRenderer();
+        var appearance = new AppearanceConfig();
+        var group = new TrayGroup { Name = "G", Layout = GroupLayout.Single, Style = IconStyle.SolidBar, UseDeviceIcon = true };
+
+        using var left = renderer.Render(group, [new Device { Id = "l", Name = "L", Category = DeviceCategory.EarbudLeft, BatteryPct = 50 }], appearance, 32);
+        using var right = renderer.Render(group, [new Device { Id = "r", Name = "R", Category = DeviceCategory.EarbudRight, BatteryPct = 50 }], appearance, 32);
+
+        Assert.NotEqual(Encode(left), Encode(right));
+    }
+
+    [Fact]
+    public void ConfigMigrator_LegacyIconStyles_RemappedInPlace()
+    {
+        var root = JsonNode.Parse("""
+        {
+          "schemaVersion": 1,
+          "groups": [
+            { "Style": "Segmented" },
+            { "Style": "BadgeOutline" },
+            { "Style": "Win11", "Nested": { "DefaultStyle": "Segmented" } }
+          ]
+        }
+        """)!.AsObject();
+
+        var messages = ConfigMigrator.Migrate(root);
+
+        Assert.Equal("SolidBar", root["groups"]![0]!["Style"]!.GetValue<string>());
+        Assert.Equal("Badge", root["groups"]![1]!["Style"]!.GetValue<string>());
+        Assert.Equal("Win11", root["groups"]![2]!["Style"]!.GetValue<string>());
+        Assert.Equal("SolidBar", root["groups"]![2]!["Nested"]!["DefaultStyle"]!.GetValue<string>());
+        Assert.Contains(messages, m => m.Contains("Segmented"));
+        Assert.Contains(messages, m => m.Contains("BadgeOutline"));
+    }
+
+    [Fact]
+    public void ConfigMigrator_CurrentStyles_LeftUntouched()
+    {
+        var root = JsonNode.Parse("""
+        { "schemaVersion": 1, "groups": [ { "Style": "Win11" }, { "Style": "SilhouetteNumeric" } ] }
+        """)!.AsObject();
+
+        ConfigMigrator.Migrate(root);
+
+        Assert.Equal("Win11", root["groups"]![0]!["Style"]!.GetValue<string>());
+        Assert.Equal("SilhouetteNumeric", root["groups"]![1]!["Style"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void BuiltInThemes_DeviceGlyphsThemes_EnableDeviceShapes()
+    {
+        var glyphThemes = ThemeLibrary.BuiltIns.Where(t => t.DeviceShapes).ToList();
+        Assert.NotEmpty(glyphThemes);
+        foreach (var t in glyphThemes)
+            Assert.Contains("Device Glyphs", t.Name, StringComparison.Ordinal);
+
+        // Applying a device-shape theme must turn the flag on for every group.
+        var cfg = new AppConfig();
+        cfg.Groups.Add(new TrayGroup { Name = "A" });
+        cfg.Groups.Add(new TrayGroup { Name = "B" });
+        ThemeLibrary.Apply(cfg, glyphThemes[0]);
+        Assert.All(cfg.Groups, g => Assert.True(g.UseDeviceIcon));
+
+        // Switching to a non-device theme must turn it back off.
+        var plain = ThemeLibrary.BuiltIns.First(t => !t.DeviceShapes);
+        ThemeLibrary.Apply(cfg, plain);
+        Assert.All(cfg.Groups, g => Assert.False(g.UseDeviceIcon));
     }
 
     // ---------- Category override parsing ----------

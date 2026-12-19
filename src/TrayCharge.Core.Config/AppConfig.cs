@@ -47,7 +47,6 @@ public enum GroupLayout
 public enum IconStyle
 {
     SolidBar,
-    Segmented,
     Vertical,
     Horizontal,
     Ring,
@@ -55,8 +54,6 @@ public enum IconStyle
     SilhouetteBar,
     /// <summary>Blocky filled rounded-rect tile with the percentage inside (see "main example 3").</summary>
     Badge,
-    /// <summary>Outlined rounded-rect tile with the percentage inside.</summary>
-    BadgeOutline,
     /// <summary>Device silhouette above the percentage, both tinted by state ("one icon per device").</summary>
     SilhouetteNumeric,
     /// <summary>Ring/arc gauge around the device silhouette ("Dark taskbar" ring style).</summary>
@@ -76,6 +73,14 @@ public sealed class TrayGroup
     public IconStyle Style { get; set; } = IconStyle.SolidBar;
     public string? CustomIconPath { get; set; }
     public bool ShowPercent { get; set; } = true;
+
+    /// <summary>
+    /// Renders device-shaped variants of the group's style: the battery container is replaced
+    /// by a recognizable glyph (mouse, keyboard, gamepad, headset, earbud, case, stylus, laptop)
+    /// combined with the style's fill treatment (bar, ring, numeric). No effect on Badge/Badge tiles
+    /// or Win11, which keep their number/battery treatment.
+    /// </summary>
+    public bool UseDeviceIcon { get; set; }
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]

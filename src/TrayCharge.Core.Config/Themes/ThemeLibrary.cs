@@ -26,7 +26,7 @@ public static partial class ThemeLibrary
 
     private static UserTheme Builtin(string name, string description, IconStyle style, bool showPercent,
         WindowMaterial material, string tint, double tintOpacity, int radius, double stroke, double glow,
-        StateColorsConfig colors, bool pixelSnap = true)
+        StateColorsConfig colors, bool pixelSnap = true, bool deviceShapes = false)
         => new()
         {
             Id = "builtin:" + name.ToLowerInvariant().Replace(' ', '-'),
@@ -35,6 +35,7 @@ public static partial class ThemeLibrary
             BuiltIn = true,
             DefaultStyle = style,
             ShowPercent = showPercent,
+            DeviceShapes = deviceShapes,
             Material = material,
             TintColor = tint,
             TintOpacity = tintOpacity,
@@ -106,6 +107,20 @@ public static partial class ThemeLibrary
             WindowMaterial.Mica, "#0B0E14", 0.90, 2, 1.0, 0.0,
             Ramp("#F01D26", "#F67D20", "#FAB043", "#A9CF3C", "#3AB349")),
 
+        // Device-shaped variants: glyphs for mice/keyboards/headsets/pads/buds/cases with the
+        // style's fill treatment attached (bar, ring, numeric) instead of plain batteries.
+        Builtin("Device Glyphs — Ramp", "Device glyphs + level-colored fill bars", IconStyle.SolidBar, showPercent: true,
+            WindowMaterial.Mica, "#12141A", 0.85, 2, 1.0, 0.0,
+            Ramp("#F01D26", "#F67D20", "#FAB043", "#A9CF3C", "#3AB349"), deviceShapes: true),
+
+        Builtin("Device Glyphs — Mono", "Monochrome device glyphs + white fill bars", IconStyle.SolidBar, showPercent: true,
+            WindowMaterial.Mica, "#101114", 0.90, 2, 1.0, 0.0,
+            new StateColorsConfig { Full = "#F5F5F5", Normal = "#E0E0E0", Low = "#C2C2C2", Critical = "#A3A3A3", Charging = "#FFFFFF", Disconnected = "#525252", Unknown = "#737373" }, deviceShapes: true),
+
+        Builtin("Device Glyphs — Ring", "Device glyphs inside ring gauges", IconStyle.SilhouetteRing, showPercent: true,
+            WindowMaterial.Mica, "#10131A", 0.88, 8, 1.0, 0.05,
+            new StateColorsConfig { Full = "#FFFFFF", Normal = "#FFFFFF", Low = "#F5A623", Critical = "#E2231A", Charging = "#22C55E", Disconnected = "#6B7280", Unknown = "#9CA3AF" }, deviceShapes: true),
+
         Builtin("Cyber Neon", "Neon glow ring style", IconStyle.Ring, showPercent: true,
             WindowMaterial.Acrylic, "#0B0E17", 0.80, 1, 1.0, 0.6,
             new StateColorsConfig { Full = "#00F5A0", Normal = "#00D9F5", Low = "#FFE600", Critical = "#FF2A6D", Charging = "#B517FF", Disconnected = "#4A5568", Unknown = "#718096" }),
@@ -132,7 +147,7 @@ public static partial class ThemeLibrary
         {
             try
             {
-                var theme = JsonSerializer.Deserialize<UserTheme>(File.ReadAllText(file), JsonOptions);
+                var theme = JsonSerializer.Deserialize<UserTheme>(RemapLegacyStyleNames(File.ReadAllText(file)), JsonOptions);
                 if (theme is null) continue;
                 theme.BuiltIn = false;
                 Sanitize(theme, file);
@@ -193,7 +208,7 @@ public static partial class ThemeLibrary
     {
         try
         {
-            var theme = JsonSerializer.Deserialize<UserTheme>(File.ReadAllText(sourcePath), JsonOptions);
+            var theme = JsonSerializer.Deserialize<UserTheme>(RemapLegacyStyleNames(File.ReadAllText(sourcePath)), JsonOptions);
             if (theme is null) return null;
             theme.BuiltIn = false;
             theme.Id = "custom:" + Guid.NewGuid().ToString("N")[..10]; // always a fresh identity
@@ -210,6 +225,15 @@ public static partial class ThemeLibrary
     public static void Export(UserTheme theme, string destinationPath)
         => File.WriteAllText(destinationPath, JsonSerializer.Serialize(theme, JsonOptions));
 
+    /// <summary>
+    /// Theme JSON predating the style cleanup may contain removed style names
+    /// ("Segmented" / "BadgeOutline"); map them to their replacements so old themes still load.
+    /// </summary>
+    private static string RemapLegacyStyleNames(string json)
+        => json
+            .Replace("\"Segmented\"", "\"SolidBar\"", StringComparison.Ordinal)
+            .Replace("\"BadgeOutline\"", "\"Badge\"", StringComparison.Ordinal);
+
     // ---------- Apply ----------
 
     /// <summary>Applies a theme to the config: appearance + palette, and style/percent to every group.</summary>
@@ -220,6 +244,7 @@ public static partial class ThemeLibrary
         {
             g.Style = theme.DefaultStyle;
             g.ShowPercent = theme.ShowPercent;
+            g.UseDeviceIcon = theme.DeviceShapes;
         }
     }
 

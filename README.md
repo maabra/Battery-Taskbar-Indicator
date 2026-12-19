@@ -15,7 +15,7 @@ Choose the file for your computer from [TrayCharge Releases](https://github.com/
 | Mac with Apple silicon | [TrayCharge for Mac (Apple silicon)](https://github.com/maabra/Battery-Taskbar-Indicator/releases/latest/download/TrayCharge-osx-arm64.tar.gz) |
 | Intel Mac | [TrayCharge for Mac (Intel)](https://github.com/maabra/Battery-Taskbar-Indicator/releases/latest/download/TrayCharge-osx-x64.tar.gz) |
 
-The first preview downloads will appear on the Releases page when a version is published. Windows and Linux packages are self-contained. macOS packages are not signed or notarized yet, so your Mac may ask you to confirm the first launch.
+The first preview downloads will appear on the Releases page when a version is published. All packages are framework-dependent and need the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) installed. macOS packages are not signed or notarized yet, so your Mac may ask you to confirm the first launch.
 
 ## Get started
 

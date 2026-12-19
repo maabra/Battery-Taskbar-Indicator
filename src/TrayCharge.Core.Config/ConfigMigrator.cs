@@ -33,6 +33,51 @@ public static class ConfigMigrator
             version = 1;
         }
 
+        var styleMessages = RemapLegacyStyles(root);
+        messages.AddRange(styleMessages);
+
         return messages;
     }
+
+    /// <summary>
+    /// Legacy icon styles that were removed because they were redundant
+    /// ("Segmented" read as cell-signal bars; "BadgeOutline" as an empty square tile).
+    /// Rewrites them in-place in the JSON tree so old configs/themes keep loading.
+    /// </summary>
+    private static List<string> RemapLegacyStyles(JsonNode? node)
+    {
+        var messages = new List<string>();
+        if (node is null) return messages;
+
+        if (node is JsonObject obj)
+        {
+            foreach (var (key, child) in obj)
+            {
+                if ((key == "Style" || key == "DefaultStyle")
+                    && child is JsonValue cv && cv.TryGetValue<string>(out var style)
+                    && LegacyStyleMap.TryGetValue(style, out var replacement))
+                {
+                    obj[key] = replacement;
+                    messages.Add($"Icon style '{style}' was removed as redundant; remapped to '{replacement}'.");
+                }
+                else
+                {
+                    messages.AddRange(RemapLegacyStyles(child));
+                }
+            }
+        }
+        else if (node is JsonArray arr)
+        {
+            foreach (var child in arr)
+                messages.AddRange(RemapLegacyStyles(child));
+        }
+
+        return messages;
+    }
+
+    private static readonly Dictionary<string, string> LegacyStyleMap = new(StringComparer.Ordinal)
+    {
+        ["Segmented"] = "SolidBar",
+        ["BadgeOutline"] = "Badge"
+    };
 }

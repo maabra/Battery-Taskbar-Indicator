@@ -18,6 +18,12 @@ public sealed class UserTheme
     public IconStyle DefaultStyle { get; set; } = IconStyle.SolidBar;
     public bool ShowPercent { get; set; } = true;
 
+    /// <summary>
+    /// When true, applying this theme switches every group to device-shaped icon variants
+    /// (glyph + fill treatment) instead of plain battery containers.
+    /// </summary>
+    public bool DeviceShapes { get; set; }
+
     public WindowMaterial Material { get; set; } = WindowMaterial.Mica;
     public string TintColor { get; set; } = "#12141A";
     public double TintOpacity { get; set; } = 0.85;
@@ -38,6 +44,7 @@ public sealed class UserTheme
             Name = name,
             DefaultStyle = a.DefaultStyle,
             ShowPercent = true,
+            DeviceShapes = cfg.Groups.Count > 0 && cfg.Groups[0].UseDeviceIcon,
             Material = a.Material,
             TintColor = a.TintColor,
             TintOpacity = a.TintOpacity,
@@ -75,6 +82,7 @@ public sealed class UserTheme
             BuiltIn = false,
             DefaultStyle = DefaultStyle,
             ShowPercent = ShowPercent,
+            DeviceShapes = DeviceShapes,
             Material = Material,
             TintColor = TintColor,
             TintOpacity = TintOpacity,

@@ -7,3 +7,4 @@ obj/
 config.corrupt-*.json
 artifacts/
 examples/
+AppData/

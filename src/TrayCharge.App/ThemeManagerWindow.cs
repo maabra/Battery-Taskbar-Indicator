@@ -237,6 +237,7 @@ public sealed class ThemeManagerWindow : Window
             MakeRow("Name", nameBox),
             MakeRow("Icon Style", MakeStyleCombo()),
             MakeToggle("Show percentage text", t.ShowPercent, v => { t.ShowPercent = v; RenderPreview(); }),
+            MakeToggle("Device-shaped icons (glyph + fill per device type)", t.DeviceShapes, v => { t.DeviceShapes = v; RenderPreview(); }),
             MakeRow("Pixel-snap small numeric icons", MakeToggleOnly(v => t.PixelSnap = v))));
 
         // Colors
@@ -336,7 +337,7 @@ public sealed class ThemeManagerWindow : Window
             var previewAppearance = new AppearanceConfig();
             _draft.ApplyToAppearance(previewAppearance);
 
-            var group = new TrayGroup { Name = "Preview", Style = _draft.DefaultStyle, ShowPercent = _draft.ShowPercent };
+            var group = new TrayGroup { Name = "Preview", Style = _draft.DefaultStyle, ShowPercent = _draft.ShowPercent, UseDeviceIcon = _draft.DeviceShapes };
             var devices = PreviewDevices();
             foreach (var size in new[] { 16, 24, 32 })
             {
@@ -397,7 +398,7 @@ public sealed class ThemeManagerWindow : Window
             ThemeLibrary.SaveCustom(_draft, _controller.Paths.ThemesDir);
             _status.Text = $"Saved “{_draft.Name}”.";
         }
-        ReloadThemes(_selected.Id);
+        ReloadThemes(_selected?.Id);
         BuildEditor();
     }
 

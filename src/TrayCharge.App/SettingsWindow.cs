@@ -1229,6 +1229,18 @@ public sealed class SettingsWindow : Window
             _controller.ApplyConfigLive();
             RefreshPreviewBanner();
         }));
+
+        // Device-shaped variants render the device's own silhouette (mouse, keyboard,
+        // gamepad, headset, earbud, case, laptop, stylus) combined with the fill level
+        // instead of a generic battery container. Categories without a dedicated glyph
+        // (plain batteries / "other") keep the standard battery look automatically.
+        _inspectorPanel.Children.Add(MakeToggle("Device-shaped icon (glyph + fill per device type)", grp.UseDeviceIcon, v =>
+        {
+            _controller.PushUndoSnapshot();
+            grp.UseDeviceIcon = v;
+            _controller.ApplyConfigLive();
+            RefreshPreviewBanner();
+        }));
     }
 
     private Control BuildCustomIconEditor(string? path, Action<string?> setPath)

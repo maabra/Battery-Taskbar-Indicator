@@ -71,7 +71,7 @@ public sealed class IconRenderer
         {
             case GroupLayout.Carousel:
                 var dev = devices[Math.Abs(carouselIndex) % devices.Count];
-                DrawSingleDevice(canvas, rect, dev, group.Style, a, trackColor, fgColor, aa, pulsePhase, showPercent);
+                DrawSingleDevice(canvas, rect, dev, group.Style, a, trackColor, fgColor, aa, pulsePhase, showPercent, group.UseDeviceIcon);
                 break;
 
             case GroupLayout.SideBySide:
@@ -87,7 +87,7 @@ public sealed class IconRenderer
                 break;
 
             default: // Single
-                DrawSingleDevice(canvas, rect, devices[0], group.Style, a, trackColor, fgColor, aa, pulsePhase, showPercent);
+                DrawSingleDevice(canvas, rect, devices[0], group.Style, a, trackColor, fgColor, aa, pulsePhase, showPercent, group.UseDeviceIcon);
                 break;
         }
 
@@ -96,8 +96,33 @@ public sealed class IconRenderer
 
     private static void DrawSingleDevice(
         SKCanvas canvas, SKRect rect, Device d, IconStyle style,
-        AppearanceConfig a, SKColor track, SKColor fg, bool aa, double pulse, bool showPercent = true)
+        AppearanceConfig a, SKColor track, SKColor fg, bool aa, double pulse, bool showPercent = true,
+        bool deviceShape = false)
     {
+        // Device-shaped variants: swap the battery container for a recognizable category glyph
+        // (mouse, keyboard, gamepad, headset, earbud, case, stylus, laptop) while keeping the
+        // style's fill treatment. Number tiles (Badge) and the Win11 tray battery keep their
+        // own treatment, and the Silhouette* styles are already device-aware.
+        if (deviceShape && d.Category != DeviceCategory.Other)
+        {
+            switch (style)
+            {
+                case IconStyle.SolidBar:
+                case IconStyle.Horizontal:
+                    DrawSilhouetteBar(canvas, rect, d, a, track, fg, aa, pulse);
+                    return;
+                case IconStyle.Vertical:
+                    DrawGlyphVertical(canvas, rect, d, a, track, fg, aa, pulse);
+                    return;
+                case IconStyle.Ring:
+                    DrawSilhouetteRing(canvas, rect, d, a, track, fg, aa, pulse);
+                    return;
+                case IconStyle.Numeric:
+                    DrawSilhouetteNumeric(canvas, rect, d, a, fg, aa, pulse, showPercent);
+                    return;
+            }
+        }
+
         // When the group hides the percentage, text-centric styles fall back to
         // glyph + fill representations instead of rendering an empty tile.
         if (!showPercent)
@@ -106,7 +131,6 @@ public sealed class IconRenderer
             {
                 case IconStyle.Numeric:
                 case IconStyle.Badge:
-                case IconStyle.BadgeOutline:
                     DrawSilhouetteBar(canvas, rect, d, a, track, fg, aa, pulse);
                     return;
                 case IconStyle.SilhouetteNumeric:
@@ -120,9 +144,6 @@ public sealed class IconRenderer
 
         switch (style)
         {
-            case IconStyle.Segmented:
-                DrawSegmented(canvas, rect, d, a, track, aa, pulse);
-                break;
             case IconStyle.Vertical:
                 DrawVerticalBar(canvas, rect, d, a, track, aa, pulse);
                 break;
@@ -140,9 +161,6 @@ public sealed class IconRenderer
                 break;
             case IconStyle.Badge:
                 DrawBadge(canvas, rect, d, a, aa, pulse);
-                break;
-            case IconStyle.BadgeOutline:
-                DrawBadgeOutline(canvas, rect, d, a, aa, pulse);
                 break;
             case IconStyle.SilhouetteNumeric:
                 DrawSilhouetteNumeric(canvas, rect, d, a, fg, aa, pulse);
@@ -300,30 +318,6 @@ public sealed class IconRenderer
         }
     }
 
-    private static void DrawSegmented(
-        SKCanvas canvas, SKRect rect, Device d, AppearanceConfig a, SKColor track, bool aa, double pulse)
-    {
-        const int segments = 4;
-        var gap = rect.Width >= 20 ? 2f : 1f;
-        var segW = (rect.Width - gap * (segments - 1)) / segments;
-        var pct = d.BatteryPct ?? 0;
-        var lit = d.BatteryPct.HasValue ? (int)Math.Ceiling(pct / 25.0) : 0;
-        var color = ResolveStateColor(d, a, pulse);
-
-        for (var i = 0; i < segments; i++)
-        {
-            var x = rect.Left + i * (segW + gap);
-            var hRatio = 0.45f + 0.55f * ((i + 1) / (float)segments);
-            var top = rect.Bottom - rect.Height * hRatio;
-            var seg = Snap(new SKRect(x, top, x + segW, rect.Bottom), a.PixelSnap);
-            using var paint = MakeFillPaint(i < lit ? color : track, a, aa);
-            canvas.DrawRect(seg, paint);
-        }
-
-        if (d.ChargingState == ChargingState.Charging)
-            IconLibrary.DrawBolt(canvas, new SKRect(rect.Left, rect.Top, rect.Left + rect.Width * 0.5f, rect.Top + rect.Height * 0.5f), SKColors.White, aa);
-    }
-
     private static void DrawRing(
         SKCanvas canvas, SKRect rect, Device d, AppearanceConfig a, SKColor track, SKColor fg, double pulse)
     {
@@ -441,24 +435,33 @@ public sealed class IconRenderer
             IconLibrary.DrawBolt(canvas, new SKRect(rect.Right - rect.Width * 0.42f, rect.Top + rect.Height * 0.06f, rect.Right - rect.Width * 0.04f, rect.Top + rect.Height * 0.52f), SKColors.White, aa);
     }
 
-    /// <summary>Outlined tile variant: state-colored stroke and percentage, no fill.</summary>
-    private static void DrawBadgeOutline(SKCanvas canvas, SKRect rect, Device d, AppearanceConfig a, bool aa, double pulse)
+    /// <summary>
+    /// Device-shaped Vertical variant: category glyph on the left with a slim vertical
+    /// gauge on the right (the glyph replaces the battery container).
+    /// </summary>
+    private static void DrawGlyphVertical(
+        SKCanvas canvas, SKRect rect, Device d, AppearanceConfig a, SKColor track, SKColor fg, bool aa, double pulse)
     {
-        var r = Math.Min(a.CornerRadius, Math.Min(rect.Width, rect.Height) * 0.3f);
-        var color = ResolveStateColor(d, a, pulse);
-
-        using var strokePaint = new SKPaint
+        var glyphW = rect.Width * 0.62f;
+        var glyphArea = new SKRect(rect.Left, rect.Top, rect.Left + glyphW, rect.Bottom);
+        using var glyphPaint = new SKPaint
         {
-            Color = color,
-            Style = SKPaintStyle.Stroke,
-            StrokeWidth = Math.Max(1.5f, Math.Min(rect.Width, rect.Height) * 0.12f),
-            IsAntialias = true
+            Color = d.IsConnected ? fg : ParseColor(a.StateColors.Disconnected, fg),
+            Style = SKPaintStyle.Fill,
+            IsAntialias = aa
         };
-        canvas.DrawRoundRect(rect, r, r, strokePaint);
+        IconLibrary.DrawCategoryGlyph(canvas, d.Category, glyphArea, glyphPaint);
 
-        var text = d.BatteryPct.HasValue ? d.BatteryPct.Value.ToString() : "?";
-        var inset = new SKRect(rect.Left + rect.Width * 0.1f, rect.Top + rect.Height * 0.06f, rect.Right - rect.Width * 0.1f, rect.Bottom - rect.Height * 0.06f);
-        DrawFittedText(canvas, text, inset, color, a, aa);
+        var barRect = new SKRect(
+            rect.Left + glyphW + Math.Max(1f, rect.Width * 0.06f),
+            rect.Top + rect.Height * 0.06f,
+            rect.Right,
+            rect.Bottom - rect.Height * 0.06f);
+        if (barRect.Width >= 2f)
+            DrawVerticalBar(canvas, barRect, d, a, track, aa, pulse);
+
+        if (d.ChargingState == ChargingState.Charging)
+            IconLibrary.DrawBolt(canvas, new SKRect(rect.Right - rect.Width * 0.4f, rect.Top, rect.Right, rect.Top + rect.Height * 0.4f), ResolveStateColor(d, a, pulse), aa);
     }
 
     /// <summary>
