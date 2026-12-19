@@ -2,7 +2,7 @@
 ; Build: "C:\Users\<user>\AppData\Local\Programs\Inno Setup 6\ISCC.exe" packaging\windows\TrayCharge.iss
 #define MyAppName "TrayCharge"
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.1"
+  #define MyAppVersion "0.1.5"
 #endif
 #define MyAppExeName "TrayCharge.App.exe"
 #define MyAppPublisher "TrayCharge"
