@@ -42,7 +42,31 @@ These examples were rendered by TrayCharge's real icon renderer using sample bat
 
 ## Device support
 
-TrayCharge reads the laptop battery on Windows, Linux, and macOS where the operating system exposes it. On Windows it can also read several Xbox, Bluetooth, and BLE battery sources. Linux and macOS peripheral support is more limited today, and brand-specific devices such as Logitech accessories, PlayStation controllers, and earbuds are still being worked on.
+Battery support depends on the exact model and how it is connected. A brand name by itself does not guarantee that its products report battery information to the computer.
+
+### Available now
+
+- **Laptop batteries:** Windows, Linux, and macOS system battery sources.
+- **Windows controllers and Bluetooth devices:** Xbox controller providers, plus Bluetooth and BLE battery levels when Windows exposes them.
+- **More gaming headsets (optional):** TrayCharge can read the battery-only JSON report from [HeadsetControl](https://github.com/Sapd/HeadsetControl). Install HeadsetControl separately, then restart TrayCharge. It is not bundled with TrayCharge. TrayCharge only asks for battery information and limits queries to about once a minute.
+
+HeadsetControl's model list includes battery reporting for selected **Logitech G/ASTRO, SteelSeries Arctis, HyperX Cloud, Corsair wireless, Audeze Maxwell, Sony INZONE, ROCCAT, Lenovo, Jabra, and Plantronics/Poly** headsets. For example, it lists HyperX Cloud Alpha Wireless, Cloud Flight Wireless, Cloud II Wireless, and some Kingston versions. Only the exact models marked for battery reporting are covered; other products from the same brand may not work. Check [HeadsetControl's current model and platform list](https://github.com/Sapd/HeadsetControl#supported-devices) before installing it.
+
+This bridge is new and still needs checks with real headsets on each operating system. HeadsetControl's own supported-model list and platform column determine whether a particular combination can work.
+
+HeadsetControl is available for [Windows, Linux, and macOS](https://github.com/Sapd/HeadsetControl#installation), and its [JSON output](https://github.com/Sapd/HeadsetControl/blob/master/docs/LIBRARY_USAGE.md) is what TrayCharge reads.
+
+### Planned device families
+
+These are targets for future direct support. Unless a model is covered by the Windows or optional HeadsetControl paths above, **it is not supported just because its brand appears here**.
+
+| Device type | Brands and families on the support roadmap |
+| --- | --- |
+| Controllers | Xbox Wireless, PlayStation DualSense and DualShock, Nintendo Switch Pro and Joy-Con, 8BitDo, **Flydigi Vader/Direwolf/Apex**, GameSir Nova/Cyclone, GuliKit, PowerA, Turtle Beach, Scuf, EasySMX, and BEITONG |
+| Mice and keyboards | Logitech mice/keyboards and G devices, Razer, SteelSeries, Corsair, HyperX Pulsefire, ASUS ROG, MSI, Glorious, Finalmouse, Pulsar, ATK/VXE, WLmouse, Lamzu, Endgame Gear, MCHOSE, Keychron, Royal Kludge, Rapoo, Ajazz, Attack Shark, Redragon, Cooler Master, CHERRY, VAXEE, Hitscan, Kysona, G-Wolves, Arbiter Studio, NZXT, Ducky, Akko, and ZOWIE |
+| Headsets and earbuds | More HyperX, Logitech/ASTRO, SteelSeries, Corsair, and Sony models; Razer, JBL Quantum, Sennheiser/EPOS, Turtle Beach, Bose, Jabra, Samsung Galaxy Buds, Google Pixel Buds, Apple AirPods, Nothing Ear, and Anker Soundcore |
+
+Flydigi and GameSir are specifically on the controller roadmap. HyperX Cloud headsets have some optional coverage through HeadsetControl; HyperX Pulsefire mice are still on the direct-support roadmap. Some models use a USB receiver protocol rather than standard Bluetooth battery reporting, so each model and connection mode needs its own safe, tested reader.
 
 You can turn on simulated devices in settings to explore the interface while using unsupported hardware.
 
@@ -52,4 +76,4 @@ TrayCharge is a small desktop app built with C# and .NET, Avalonia for its windo
 
 ## Help and feedback
 
-If something does not work on your computer, [open an issue](https://github.com/maabra/Battery-Taskbar-Indicator/issues) and include your operating system and device model.
+If the battery stays blank, [open an issue](https://github.com/maabra/Battery-Taskbar-Indicator/issues) and include your operating system, exact device model, and whether you connect by Bluetooth, cable, or wireless receiver. That information helps us add the right model-specific support.

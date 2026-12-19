@@ -416,7 +416,7 @@ public sealed class SettingsWindow : Window
                         },
                         new TextBlock
                         {
-                            Text = $"{d.Category} · {d.ConnectionType}" + (d.ChargingState == ChargingState.Charging ? " · ⚡" : ""),
+                            Text = $"{d.Category} · {d.ConnectionLabel}" + (d.ChargingState == ChargingState.Charging ? " · ⚡" : ""),
                             FontSize = 10,
                             Foreground = new SolidColorBrush(Color.Parse("#9CA3AF"))
                         },
@@ -925,6 +925,9 @@ public sealed class SettingsWindow : Window
     {
         var g = _controller.Config.General;
         var panel = new StackPanel { Spacing = 14 };
+        var headsetBridgeInstalled = _controller.DeviceManager.Providers
+            .OfType<HeadsetControlProvider>()
+            .Any(provider => provider.IsSupported);
 
         var startupLabel = OperatingSystem.IsWindows()
             ? "Start with Windows (minimized)"
@@ -945,6 +948,15 @@ public sealed class SettingsWindow : Window
             MakeToggle("Enable Demo / Simulated devices", g.DemoDevices, v => { g.DemoDevices = v; _controller.ApplyConfigLive(); RefreshAll(); }),
             MakeRow($"Base Poll ({g.BasePollMs / 1000}s)", MakeSlider(5, 300, g.BasePollMs / 1000.0, 5, v => { g.BasePollMs = (int)v * 1000; _controller.ApplyConfigLive(); })),
             MakeRow($"Stale Grace ({g.StaleGraceMinutes} min)", MakeSlider(0, 120, g.StaleGraceMinutes, 5, v => { g.StaleGraceMinutes = (int)v; _controller.ApplyConfigLive(); })),
+            new TextBlock
+            {
+                Text = headsetBridgeInstalled
+                    ? "Extended headset battery support is active through HeadsetControl."
+                    : "Optional: install HeadsetControl separately for battery readings from its supported gaming headsets.",
+                TextWrapping = TextWrapping.Wrap,
+                FontSize = 11,
+                Foreground = new SolidColorBrush(Color.Parse("#9CA3AF"))
+            },
             new TextBlock
             {
                 Text = _controller.Paths.IsPortable

@@ -39,9 +39,10 @@
   - [ ] `GameController` framework for Xbox/PlayStation/MFi controllers.
 
 ### 2.2 Vendor-Specific HID Protocols (2.4GHz Dongles & Proprietary BT)
-- [ ] **Gamepads:** Xbox Wireless/Bluetooth, Sony DualSense / DualShock 4, Nintendo Switch Pro / Joy-Con, 8BitDo.
-- [ ] **Mice & Keyboards:** Logitech (HID++ 2.0 via Unifying/Bolt/Lightspeed), Razer, SteelSeries, Corsair, Keychron/QMK/VIA custom battery endpoints, Glorious, Finalmouse.
-- [ ] **Headphones & Audio:** AirPods (L/R/Case parsing), Sony WH/WF series, HyperX, SteelSeries Arctis, Logitech G Pro/Lightspeed, Bose, standard HFP/A2DP AT-command battery reporting.
+- [x] Optional read-only HeadsetControl JSON bridge for its supported gaming headsets (separately installed, cross-platform, and rate-limited to one hardware query per minute).
+- [ ] **Gamepads:** Xbox Wireless/Bluetooth, Sony DualSense / DualShock 4, Nintendo Switch Pro / Joy-Con, 8BitDo, Flydigi, GameSir, GuliKit, PowerA, Turtle Beach, Scuf, EasySMX, and BEITONG.
+- [ ] **Mice & Keyboards:** Logitech (HID++ 2.0 via Unifying/Bolt/Lightspeed), Razer, SteelSeries, Corsair, HyperX Pulsefire, ASUS ROG, MSI, Glorious, Finalmouse, Pulsar, ATK/VXE, WLmouse, Lamzu, Endgame Gear, MCHOSE, Keychron/QMK/VIA, Royal Kludge, Rapoo, Ajazz, Attack Shark, Redragon, Cooler Master, and ZOWIE.
+- [ ] **Headphones & Audio:** Direct support for additional HyperX, Logitech/ASTRO, SteelSeries, Corsair, Sony, and Razer models; Audeze, JBL Quantum, Sennheiser/EPOS, Turtle Beach, Bose, Jabra, Samsung Galaxy Buds, Google Pixel Buds, AirPods (L/R/case), and Anker Soundcore.
 - [x] Laptop internal battery via OS providers (Windows, Linux sysfs/UPower, and macOS `pmset`; non-Windows runtime unverified).
 - [ ] Optional UPS/NUT battery discovery.
 

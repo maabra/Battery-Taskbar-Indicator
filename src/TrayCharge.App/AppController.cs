@@ -67,6 +67,7 @@ public sealed class AppController : IDisposable
         _sessionStartSnapshot = JsonSerializer.Serialize(Config, ConfigStore.JsonOptions);
 
         var providers = new List<IDeviceProvider>();
+        providers.Add(new HeadsetControlProvider(log));
 #if WINDOWS
         providers.Add(new TrayCharge.Devices.Windows.WindowsSystemBatteryProvider());
         providers.Add(new TrayCharge.Devices.Windows.XInputProvider());

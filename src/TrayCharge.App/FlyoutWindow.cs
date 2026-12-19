@@ -157,7 +157,7 @@ public sealed class FlyoutWindow : Window
 
         var sub = !d.IsConnected
             ? $"Last seen {FormatAgo(d.LastSeen)}"
-            : $"{d.Category} · {d.ConnectionType}" + (d.ChargingState == ChargingState.Charging ? " · Charging" : "");
+            : $"{d.Category} · {d.ConnectionLabel}" + (d.ChargingState == ChargingState.Charging ? " · Charging" : "");
 
         var row = new Border
         {
