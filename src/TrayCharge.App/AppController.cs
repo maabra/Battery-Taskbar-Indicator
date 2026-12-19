@@ -258,6 +258,20 @@ public sealed class AppController : IDisposable
                 IsBatterySaver = bs;
                 ConfigChanged?.Invoke();
             }
+#else
+            // On Linux the probe returns null when the window state is unknown (Wayland-only
+            // session, missing xprop, non-EWMH window manager); keep the last known state.
+            if (OperatingSystem.IsLinux())
+            {
+                var fs = TrayCharge.Core.Devices.LinuxContextProbe.IsFullscreenActive();
+                var maximized = TrayCharge.Core.Devices.LinuxContextProbe.IsForegroundMaximized();
+                if ((fs ?? IsFullscreen) != IsFullscreen || (maximized ?? IsForegroundMaximized) != IsForegroundMaximized)
+                {
+                    if (fs.HasValue) IsFullscreen = fs.Value;
+                    if (maximized.HasValue) IsForegroundMaximized = maximized.Value;
+                    ConfigChanged?.Invoke();
+                }
+            }
 #endif
             try { await Task.Delay(5_000, ct).ConfigureAwait(false); }
             catch (OperationCanceledException) { break; }
