@@ -697,6 +697,58 @@ public sealed class SettingsWindow : Window
         }
         panel.Children.Add(presetsWrap);
 
+        var fontChoices = new[] { a.FontFamily, "Inter", "Segoe UI", "Arial", "Roboto", "Noto Sans", "Consolas" }
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var fontCombo = new ComboBox { ItemsSource = fontChoices, SelectedItem = a.FontFamily, Width = 180 };
+        fontCombo.SelectionChanged += (_, _) =>
+        {
+            if (fontCombo.SelectedItem is string family && family != a.FontFamily)
+            {
+                _controller.PushUndoSnapshot();
+                a.FontFamily = family;
+                _controller.ApplyConfigLive();
+            }
+        };
+        var fontWeight = MakeSlider(100, 900, a.FontWeight, 100, v =>
+        {
+            a.FontWeight = (int)v;
+            _controller.ApplyConfigLive();
+        });
+        var fontSize = MakeSlider(5, 24, a.FontSize, 1, v =>
+        {
+            a.FontSize = v;
+            _controller.ApplyConfigLive();
+        });
+        var fontOutline = MakeSlider(0, 3, a.FontOutlineWidth, 0.25, v =>
+        {
+            a.FontOutlineWidth = v;
+            _controller.ApplyConfigLive();
+        });
+        panel.Children.Add(MakeCard("ICON TYPOGRAPHY",
+            MakeRow("Font Family", fontCombo),
+            MakeRow($"Font Weight ({a.FontWeight})", fontWeight),
+            MakeRow($"Font Size ({a.FontSize:0.0}px)", fontSize),
+            MakeRow($"Text Outline ({a.FontOutlineWidth:0.00}px)", fontOutline),
+            MakeToggle("Pixel-snap small numeric icons", a.PixelSnap, v => { a.PixelSnap = v; _controller.ApplyConfigLive(); })));
+
+        var colors = a.StateColors;
+        var stateOpacity = MakeSlider(0.1, 1.0, a.StateOpacity, 0.05, v =>
+        {
+            a.StateOpacity = v;
+            _controller.ApplyConfigLive();
+        });
+        panel.Children.Add(MakeCard("BATTERY STATE APPEARANCE",
+            MakeColorRow("Full", colors.Full, value => colors.Full = value),
+            MakeColorRow("Normal", colors.Normal, value => colors.Normal = value),
+            MakeColorRow("Low", colors.Low, value => colors.Low = value),
+            MakeColorRow("Critical", colors.Critical, value => colors.Critical = value),
+            MakeColorRow("Charging", colors.Charging, value => colors.Charging = value),
+            MakeColorRow("Disconnected", colors.Disconnected, value => colors.Disconnected = value),
+            MakeColorRow("Unknown", colors.Unknown, value => colors.Unknown = value),
+            MakeRow($"Icon State Opacity ({a.StateOpacity:0.00})", stateOpacity),
+            MakeToggle("Animate charging pulse", a.AnimateCharging, v => { a.AnimateCharging = v; _controller.ApplyConfigLive(); })));
+
         // Material & Tint card
         var matCombo = new ComboBox { ItemsSource = Enum.GetValues<WindowMaterial>(), SelectedItem = a.Material, Width = 180 };
         matCombo.SelectionChanged += (_, _) =>
@@ -796,8 +848,39 @@ public sealed class SettingsWindow : Window
             MakeToggle("Play alert sound", al.Sound, v => { al.Sound = v; _controller.ApplyConfigLive(); }),
             MakeToggle("Suppress popups in fullscreen / game mode", al.SuppressInFullscreen, v => { al.SuppressInFullscreen = v; _controller.ApplyConfigLive(); })));
 
+        var quietStart = CreateTimePicker(al.QuietHours.Start);
+        var quietEnd = CreateTimePicker(al.QuietHours.End);
+        var quietStartUndoCaptured = false;
+        var quietEndUndoCaptured = false;
+        quietStart.SelectedTimeChanged += (_, _) =>
+        {
+            if (quietStart.SelectedTime is not TimeSpan time) return;
+            if (!quietStartUndoCaptured)
+            {
+                _controller.PushUndoSnapshot();
+                quietStartUndoCaptured = true;
+            }
+            al.QuietHours.Start = time.ToString(@"hh\:mm", System.Globalization.CultureInfo.InvariantCulture);
+            _controller.ApplyConfigLive();
+        };
+        quietEnd.SelectedTimeChanged += (_, _) =>
+        {
+            if (quietEnd.SelectedTime is not TimeSpan time) return;
+            if (!quietEndUndoCaptured)
+            {
+                _controller.PushUndoSnapshot();
+                quietEndUndoCaptured = true;
+            }
+            al.QuietHours.End = time.ToString(@"hh\:mm", System.Globalization.CultureInfo.InvariantCulture);
+            _controller.ApplyConfigLive();
+        };
+        quietStart.LostFocus += (_, _) => quietStartUndoCaptured = false;
+        quietEnd.LostFocus += (_, _) => quietEndUndoCaptured = false;
+
         panel.Children.Add(MakeCard("QUIET HOURS & BATTERY HEALTH",
             MakeToggle("Enable quiet hours", al.QuietHours.Enabled, v => { al.QuietHours.Enabled = v; _controller.ApplyConfigLive(); }),
+            MakeRow("Quiet hours start", quietStart),
+            MakeRow("Quiet hours end", quietEnd),
             MakeRow($"Overcharge reminder ({al.OverchargeReminderMinutes} min)", MakeSlider(0, 480, al.OverchargeReminderMinutes, 15, v => { al.OverchargeReminderMinutes = (int)v; _controller.ApplyConfigLive(); })),
             MakeRow($"Abnormal drain ({al.DrainPctIn5Min}% in 5m)", MakeSlider(5, 60, al.DrainPctIn5Min, 5, v => { al.DrainPctIn5Min = (int)v; _controller.ApplyConfigLive(); })),
             MakeRow($"Stuck reading ({al.StuckReadingHours} h)", MakeSlider(1, 48, al.StuckReadingHours, 1, v => { al.StuckReadingHours = (int)v; _controller.ApplyConfigLive(); }))));
@@ -808,7 +891,33 @@ public sealed class SettingsWindow : Window
         panel.Children.Add(MakeCard("RECENT ALERTS",
             new TextBox { Text = logText, IsReadOnly = true, AcceptsReturn = true, Height = 160, FontFamily = new FontFamily("Consolas,Monospace"), FontSize = 11 }));
 
+        var healthPath = Path.Combine(_controller.Paths.LogsDir, "battery-health.csv");
+        var healthText = "No battery health samples recorded yet.";
+        try
+        {
+            if (File.Exists(healthPath))
+                healthText = string.Join(Environment.NewLine, File.ReadLines(healthPath).TakeLast(100));
+        }
+        catch (IOException)
+        {
+            healthText = "Battery health history is temporarily unavailable.";
+        }
+        panel.Children.Add(MakeCard("BATTERY HEALTH HISTORY (LAST 100 ROWS)",
+            new TextBox { Text = healthText, IsReadOnly = true, AcceptsReturn = true, Height = 180, FontFamily = new FontFamily("Consolas,Monospace"), FontSize = 10 }));
+
         return panel;
+    }
+
+    private static TimePicker CreateTimePicker(string time)
+    {
+        TimeSpan? selected = TimeOnly.TryParse(time, out var parsed) ? parsed.ToTimeSpan() : null;
+        return new TimePicker
+        {
+            SelectedTime = selected,
+            ClockIdentifier = "24HourClock",
+            MinuteIncrement = 5,
+            Width = 180
+        };
     }
 
     // ---------- TAB 5: GENERAL & DIAGNOSTICS ----------
@@ -860,7 +969,48 @@ public sealed class SettingsWindow : Window
             _controller.ApplyConfigLive();
             RefreshAll();
         };
-        panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { openFolderBtn, resetBtn } });
+        var exportConfigBtn = new Button { Content = "Export Full Config", Classes = { "blocky" } };
+        exportConfigBtn.Click += async (_, _) =>
+        {
+            var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "Export Full TrayCharge Configuration",
+                SuggestedFileName = "traycharge-config.json",
+                DefaultExtension = "json"
+            });
+            if (file is not null)
+                FullConfigIO.Export(file.Path.LocalPath, _controller.Config);
+        };
+
+        var importConfigBtn = new Button { Content = "Import Full Config", Classes = { "blocky" } };
+        importConfigBtn.Click += async (_, _) =>
+        {
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "Import Full TrayCharge Configuration",
+                AllowMultiple = false,
+                FileTypeFilter = [new FilePickerFileType("JSON configuration") { Patterns = ["*.json"] }]
+            });
+            if (files.Count == 0) return;
+
+            try
+            {
+                _controller.PushUndoSnapshot();
+                var repairs = FullConfigIO.Import(files[0].Path.LocalPath, _controller.Config);
+                _controller.RepairMessages.AddRange(repairs);
+                _controller.ApplyConfigLive();
+                RefreshAll();
+            }
+            catch (Exception ex)
+            {
+                _controller.RepairMessages.Add($"Config import failed: {ex.Message}");
+                RefreshAll();
+            }
+        };
+        panel.Children.Add(new WrapPanel
+        {
+            Children = { openFolderBtn, resetBtn, exportConfigBtn, importConfigBtn }
+        });
 
         var repairText = _controller.RepairMessages.Count == 0
             ? "No auto-repairs recorded."
@@ -929,6 +1079,7 @@ public sealed class SettingsWindow : Window
         aliasBox.LostFocus += (_, _) => aliasUndoCaptured = false;
         _inspectorPanel.Children.Add(MakeRow("Alias", aliasBox));
         _inspectorPanel.Children.Add(MakeToggle("Hidden from tray", ds.Hidden, v => { ds.Hidden = v; _controller.ApplyConfigLive(); }));
+        _inspectorPanel.Children.Add(BuildCustomIconEditor(ds.CustomIconPath, path => ds.CustomIconPath = path));
 
         var customLow = MakeSlider(5, 60, ds.LowThreshold ?? _controller.Config.Alerts.Warning, 1, v =>
         {
@@ -956,6 +1107,7 @@ public sealed class SettingsWindow : Window
         };
         nameBox.LostFocus += (_, _) => nameUndoCaptured = false;
         _inspectorPanel.Children.Add(MakeRow("Name", nameBox));
+        _inspectorPanel.Children.Add(BuildCustomIconEditor(grp.CustomIconPath, path => grp.CustomIconPath = path));
 
         var layoutCombo = new ComboBox { ItemsSource = Enum.GetValues<GroupLayout>(), SelectedItem = grp.Layout };
         layoutCombo.SelectionChanged += (_, _) =>
@@ -982,6 +1134,74 @@ public sealed class SettingsWindow : Window
             }
         };
         _inspectorPanel.Children.Add(MakeRow("Icon Style", styleCombo));
+    }
+
+    private Control BuildCustomIconEditor(string? path, Action<string?> setPath)
+    {
+        var current = new TextBlock
+        {
+            Text = string.IsNullOrWhiteSpace(path) ? "Using built-in icon" : $"Custom icon: {Path.GetFileName(path)}",
+            FontSize = 10,
+            Foreground = new SolidColorBrush(Color.Parse("#9CA3AF"))
+        };
+        var choose = new Button { Content = string.IsNullOrWhiteSpace(path) ? "Import PNG / SVG" : "Change Custom Icon", Classes = { "blocky" }, IsEnabled = !_controller.IsSafeMode };
+        choose.Click += async (_, _) =>
+        {
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "Choose a custom icon",
+                AllowMultiple = false,
+                FileTypeFilter = [new FilePickerFileType("PNG or SVG icons") { Patterns = ["*.png", "*.svg"] }]
+            });
+            if (files.Count == 0) return;
+
+            _controller.PushUndoSnapshot();
+            setPath(files[0].Path.LocalPath);
+            _controller.ApplyConfigLive();
+            RefreshInspector();
+        };
+
+        var clear = new Button { Content = "Use Built-in", Classes = { "blocky" }, IsEnabled = !string.IsNullOrWhiteSpace(path) && !_controller.IsSafeMode };
+        clear.Click += (_, _) =>
+        {
+            _controller.PushUndoSnapshot();
+            setPath(null);
+            _controller.ApplyConfigLive();
+            RefreshInspector();
+        };
+
+        return new StackPanel
+        {
+            Spacing = 5,
+            Children =
+            {
+                new TextBlock { Text = "CUSTOM ICON", Classes = { "section-header" } },
+                current,
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { choose, clear } }
+            }
+        };
+    }
+
+    private StackPanel MakeColorRow(string label, string hex, Action<string> setColor)
+    {
+        var picker = new ColorPicker
+        {
+            Color = Color.TryParse(hex, out var color) ? color : Color.Parse("#9CA3AF"),
+            Width = 180
+        };
+        var undoCaptured = false;
+        picker.ColorChanged += (_, e) =>
+        {
+            if (!undoCaptured)
+            {
+                _controller.PushUndoSnapshot();
+                undoCaptured = true;
+            }
+            setColor($"#{e.NewColor.R:X2}{e.NewColor.G:X2}{e.NewColor.B:X2}");
+            _controller.ApplyConfigLive();
+        };
+        picker.LostFocus += (_, _) => undoCaptured = false;
+        return MakeRow(label, picker);
     }
 
     private void BuildAppearanceInspector()

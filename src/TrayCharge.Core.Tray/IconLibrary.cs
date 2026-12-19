@@ -1,4 +1,7 @@
 using SkiaSharp;
+using Svg.Skia;
+using System.Xml;
+using System.Xml.Linq;
 using TrayCharge.Core.Devices;
 
 namespace TrayCharge.Core.Tray;
@@ -130,16 +133,11 @@ public static class CustomIconLoader
         }
 
         var ext = Path.GetExtension(path).ToLowerInvariant();
-        if (ext == ".svg")
-        {
-            // TODO(M3): Add Svg.Skia package to rasterize custom SVG icons.
-            repairMessage = "SVG not supported yet, using built-in icon.";
-            log?.Warn("CustomIconLoader", $"{repairMessage} ({path})");
-            return null;
-        }
-
         try
         {
+            if (ext == ".svg")
+                return TryLoadSvg(path);
+
             return SKBitmap.Decode(path);
         }
         catch (Exception ex)
@@ -148,5 +146,120 @@ public static class CustomIconLoader
             log?.Warn("CustomIconLoader", $"{repairMessage} ({ex.Message})");
             return null;
         }
+    }
+
+    private static SKBitmap? TryLoadSvg(string path)
+    {
+        const int maxFileBytes = 2 * 1024 * 1024;
+        const int maxElements = 20_000;
+        var bytes = File.ReadAllBytes(path);
+        if (bytes.Length == 0 || bytes.Length > maxFileBytes)
+            throw new InvalidDataException("SVG file is empty or exceeds the 2 MB limit.");
+
+        var xmlSettings = new XmlReaderSettings
+        {
+            DtdProcessing = DtdProcessing.Prohibit,
+            XmlResolver = null,
+            MaxCharactersInDocument = maxFileBytes,
+            MaxCharactersFromEntities = 0
+        };
+
+        XDocument document;
+        using (var input = new MemoryStream(bytes, writable: false))
+        using (var reader = XmlReader.Create(input, xmlSettings))
+            document = XDocument.Load(reader, LoadOptions.None);
+
+        var root = document.Root;
+        if (root?.Name.LocalName != "svg")
+            throw new InvalidDataException("The file does not contain an SVG root element.");
+        if (root.DescendantsAndSelf().Take(maxElements + 1).Count() > maxElements)
+            throw new InvalidDataException("SVG contains too many elements.");
+
+        foreach (var element in root.DescendantsAndSelf())
+        {
+            if (element.Name.LocalName.Equals("script", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Script content is not allowed in custom SVG icons.");
+
+            foreach (var attribute in element.Attributes())
+            {
+                if (attribute.Name.LocalName.StartsWith("on", StringComparison.OrdinalIgnoreCase) &&
+                    attribute.Name.LocalName.Length > 2)
+                    throw new InvalidDataException("SVG event handlers are not allowed in custom icons.");
+
+                if (attribute.Name.LocalName.Equals("base", StringComparison.OrdinalIgnoreCase) &&
+                    attribute.Name.Namespace == XNamespace.Xml)
+                    throw new InvalidDataException("External XML base references are not allowed in custom SVG icons.");
+
+                if (attribute.Name.LocalName.Equals("href", StringComparison.OrdinalIgnoreCase) &&
+                    !attribute.Value.TrimStart().StartsWith('#'))
+                    throw new InvalidDataException("External SVG references are not allowed in custom icons.");
+
+                if (ContainsExternalCssReference(attribute.Value))
+                    throw new InvalidDataException("External CSS references are not allowed in custom SVG icons.");
+            }
+
+            if (element.Name.LocalName.Equals("style", StringComparison.OrdinalIgnoreCase) &&
+                ContainsExternalCssReference(element.Value))
+                throw new InvalidDataException("External CSS references are not allowed in custom SVG icons.");
+        }
+
+        using var safeSvg = new MemoryStream();
+        document.Save(safeSvg, SaveOptions.DisableFormatting);
+        safeSvg.Position = 0;
+
+        using var svg = new SKSvg();
+        var picture = svg.Load(safeSvg);
+        if (picture is null)
+            throw new InvalidDataException("SVG could not be rendered.");
+
+        var bounds = picture.CullRect;
+        if (!float.IsFinite(bounds.Width) || !float.IsFinite(bounds.Height) || bounds.Width <= 0 || bounds.Height <= 0)
+            throw new InvalidDataException("SVG has invalid drawing bounds.");
+
+        const int outputSize = 128;
+        const float margin = 4;
+        var scale = Math.Min((outputSize - margin * 2) / bounds.Width, (outputSize - margin * 2) / bounds.Height);
+        if (!float.IsFinite(scale) || scale <= 0)
+            throw new InvalidDataException("SVG could not be scaled to an icon.");
+
+        var bitmap = new SKBitmap(new SKImageInfo(outputSize, outputSize, SKColorType.Rgba8888, SKAlphaType.Premul));
+        try
+        {
+            using var canvas = new SKCanvas(bitmap);
+            canvas.Clear(SKColors.Transparent);
+            var x = (outputSize - bounds.Width * scale) / 2f;
+            var y = (outputSize - bounds.Height * scale) / 2f;
+            canvas.Translate(x, y);
+            canvas.Scale(scale);
+            canvas.Translate(-bounds.Left, -bounds.Top);
+            canvas.DrawPicture(picture);
+            canvas.Flush();
+            return bitmap;
+        }
+        catch
+        {
+            bitmap.Dispose();
+            throw;
+        }
+    }
+
+    private static bool ContainsExternalCssReference(string css)
+    {
+        if (css.Contains("@import", StringComparison.OrdinalIgnoreCase)) return true;
+
+        var index = 0;
+        while ((index = css.IndexOf("url(", index, StringComparison.OrdinalIgnoreCase)) >= 0)
+        {
+            var valueStart = index + 4;
+            while (valueStart < css.Length && (char.IsWhiteSpace(css[valueStart]) || css[valueStart] is '\'' or '"'))
+                valueStart++;
+            if (valueStart >= css.Length || css[valueStart] != '#') return true;
+
+            var close = css.IndexOf(')', valueStart + 1);
+            if (close < 0) return true;
+            index = close + 1;
+        }
+
+        return false;
     }
 }

@@ -318,8 +318,9 @@ public sealed class IconRenderer
         canvas.DrawRect(bar, barPaint);
 
         var textArea = new SKRect(rect.Left, rect.Top, rect.Right, bar.Top);
-        var fontSize = Math.Max(6f, textArea.Height * (text.Length >= 3 ? 0.72f : 0.90f));
-        using var typeface = SKTypeface.FromFamilyName(a.FontFamily, SKFontStyleWeight.Bold, SKFontStyleWidth.Normal, SKFontStyleSlant.Upright)
+        var fontSize = Math.Min((float)a.FontSize, Math.Max(6f, textArea.Height * (text.Length >= 3 ? 0.72f : 0.90f)));
+        var fontWeight = (SKFontStyleWeight)Math.Clamp(a.FontWeight, 100, 900);
+        using var typeface = SKTypeface.FromFamilyName(a.FontFamily, fontWeight, SKFontStyleWidth.Normal, SKFontStyleSlant.Upright)
             ?? SKTypeface.Default;
         using var paint = new SKPaint
         {
@@ -341,16 +342,21 @@ public sealed class IconRenderer
         var baseline = textArea.MidY - bounds.MidY;
         if (a.PixelSnap) baseline = MathF.Round(baseline);
 
-        // Dark outline for crisp readability on light/dark taskbars
-        using var shadow = new SKPaint
+        // Optional dark outline preserves readability on light and dark taskbars.
+        if (a.FontOutlineWidth > 0)
         {
-            Color = SKColors.Black.WithAlpha(180),
-            TextSize = paint.TextSize,
-            Typeface = typeface,
-            IsAntialias = paint.IsAntialias,
-            TextAlign = SKTextAlign.Center
-        };
-        canvas.DrawText(text, textArea.MidX, baseline + 1f, shadow);
+            using var outline = new SKPaint
+            {
+                Color = SKColors.Black.WithAlpha(180),
+                TextSize = paint.TextSize,
+                Typeface = typeface,
+                IsAntialias = paint.IsAntialias,
+                TextAlign = SKTextAlign.Center,
+                Style = SKPaintStyle.Stroke,
+                StrokeWidth = (float)a.FontOutlineWidth
+            };
+            canvas.DrawText(text, textArea.MidX, baseline, outline);
+        }
         canvas.DrawText(text, textArea.MidX, baseline, paint);
     }
 

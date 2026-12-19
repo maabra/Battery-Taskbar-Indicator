@@ -89,5 +89,5 @@ sudo udevadm control --reload-rules && sudo udevadm trigger
 | Start at login | **Implemented** | Windows current-user Run key, Linux XDG autostart entry, and macOS per-user LaunchAgent; all launch minimized. |
 | Vendor-specific HID protocols (Logitech HID++ 2.0, DualSense, DualShock 4, Switch Pro, AirPods) | **Stubbed** | Read-only allowlist interfaces & stubs in `IDeviceProvider.cs` (`TODO(M6)`). |
 | UPower / BlueZ D-Bus, CoreBluetooth, GameController | **Stubbed** | Interfaces & stubs with `TODO(M6)` notes. |
-| Custom `.svg` icon rasterization | **Stubbed** | `.png` supported; `.svg` logs fallback notice (`TODO(M3)`). |
+| Custom `.svg` / `.png` icons | **Implemented** | Import per device or group; SVG is rasterized with size/element limits and external references/scripts blocked. |
 | Installers (`.msi`/`.exe`/`.dmg`/`.AppImage`/`.deb`/`.rpm`/Flatpak) | **Stubbed** | Not yet created (Milestone 7). |

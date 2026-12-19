@@ -87,7 +87,8 @@ public sealed class AppController : IDisposable
             BasePollMs = Config.General.BasePollMs,
             StaleGracePeriod = TimeSpan.FromMinutes(Math.Max(0, Config.General.StaleGraceMinutes)),
 #if WINDOWS
-            IsBatterySaverOn = () => TrayCharge.Devices.Windows.WindowsContextProbe.IsBatterySaverOn()
+            IsBatterySaverOn = () => Config.Appearance.Rules.BatterySaverMinimal &&
+                                      TrayCharge.Devices.Windows.WindowsContextProbe.IsBatterySaverOn()
 #endif
         };
 

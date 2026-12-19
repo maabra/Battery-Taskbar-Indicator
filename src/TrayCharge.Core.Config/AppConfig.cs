@@ -90,6 +90,7 @@ public sealed class AppearanceConfig
     public string FontFamily { get; set; } = "Inter";
     public int FontWeight { get; set; } = 700;
     public double FontSize { get; set; } = 9.0;
+    public double FontOutlineWidth { get; set; } = 1.0;
     public bool PixelSnap { get; set; } = true;
     public StateColorsConfig StateColors { get; set; } = new();
     public double StateOpacity { get; set; } = 1.0;

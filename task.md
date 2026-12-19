@@ -61,7 +61,7 @@
 - [x] **Procedural Icon Renderer (HiDPI / Vector-to-Bitmap):**
   - [x] Render crisp icons at exact OS tray DPI (16px, 20px, 24px, 32px, 48px, macOS Retina @2x).
   - [x] **Icon styles:** Solid battery bar, segmented blocks, vertical/horizontal bars, ring/arc, numeric percentage badge, minimalist device silhouette + integrated bar overlay.
-  - [ ] **Custom Icon Library & Import:** Built-in blocky icon set per device category + allow users to import custom `.svg` / `.png` icons per device or group. *(`.png` supported; `.svg` stubbed)*
+  - [x] **Custom Icon Library & Import:** Built-in blocky icon set per device category + allow users to import custom `.svg` / `.png` icons per device or group.
   - [x] **Per-state styling:** Custom colors/opacity for Full, Normal, Low, Critical, Charging (animated pulse/bolt), Disconnected, and Unknown.
   - [ ] **Typography controls:** Font selection, weight, size, outline/shadow, pixel-snapping for small sizes.
 - [x] **Hover Tooltips & Quick Flyout Panel:**

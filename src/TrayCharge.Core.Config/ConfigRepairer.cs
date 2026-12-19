@@ -58,6 +58,7 @@ public static partial class ConfigRepairer
         ClampDouble(a.GlowStrength, 0.0, 1.0, v => a.GlowStrength = v, "appearance.glowStrength", repairs);
         ClampInt(a.FontWeight, 100, 900, v => a.FontWeight = v, "appearance.fontWeight", repairs);
         ClampDouble(a.FontSize, 5.0, 24.0, v => a.FontSize = v, "appearance.fontSize", repairs);
+        ClampDouble(a.FontOutlineWidth, 0.0, 3.0, v => a.FontOutlineWidth = v, "appearance.fontOutlineWidth", repairs);
         ClampDouble(a.Rules.MaximizedOpacity, 0.1, 1.0, v => a.Rules.MaximizedOpacity = v, "appearance.rules.maximizedOpacity", repairs);
 
         a.TintColor = FixColor(a.TintColor, "#12141A", "appearance.tintColor", repairs);

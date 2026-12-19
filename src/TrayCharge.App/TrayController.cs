@@ -141,7 +141,7 @@ public sealed class TrayController : IDisposable
         foreach (var grp in groups)
         {
             var groupDevices = ResolveGroupDevices(grp, devices);
-            var customBmp = LoadCustomIconCached(grp.CustomIconPath);
+            var customBmp = LoadCustomIconCached(ResolveCustomIconPath(grp, groupDevices));
             var png = _renderer.RenderPng(grp, groupDevices, GetEffectiveAppearance(), sizePx, darkTaskbar, _carouselIndex, customBmp, _pulsePhase);
             var winIcon = CreateWindowIcon(png);
 
@@ -170,7 +170,7 @@ public sealed class TrayController : IDisposable
         foreach (var slot in _slots)
         {
             var groupDevices = ResolveGroupDevices(slot.Group, devices);
-            var customBmp = LoadCustomIconCached(slot.Group.CustomIconPath);
+            var customBmp = LoadCustomIconCached(ResolveCustomIconPath(slot.Group, groupDevices));
             var png = _renderer.RenderPng(slot.Group, groupDevices, app, sizePx, darkTaskbar, _carouselIndex, customBmp, _pulsePhase);
             slot.TrayIcon.Icon = CreateWindowIcon(png);
             slot.TrayIcon.ToolTipText = BuildTooltip(groupDevices);
@@ -255,6 +255,14 @@ public sealed class TrayController : IDisposable
         if (grp.DeviceIds.Count == 0) return [];
         var map = all.ToDictionary(d => d.Id, StringComparer.Ordinal);
         return grp.DeviceIds.Where(map.ContainsKey).Select(id => map[id]).ToList();
+    }
+
+    private string? ResolveCustomIconPath(TrayGroup group, IReadOnlyList<Device> devices)
+    {
+        if (!string.IsNullOrWhiteSpace(group.CustomIconPath)) return group.CustomIconPath;
+        if (devices.Count == 1 && _controller.Config.Devices.TryGetValue(devices[0].Id, out var settings))
+            return settings.CustomIconPath;
+        return null;
     }
 
     private SKBitmap? LoadCustomIconCached(string? path)

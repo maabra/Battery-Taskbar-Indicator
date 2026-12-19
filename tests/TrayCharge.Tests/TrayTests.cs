@@ -73,6 +73,62 @@ public sealed class TrayTests
     }
 
     [Fact]
+    public void CustomIconLoader_RasterizesSelfContainedSvg()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"traycharge-icon-{Guid.NewGuid():N}.svg");
+        File.WriteAllText(path, """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+              <rect x="2" y="2" width="20" height="20" fill="#ff0000" />
+            </svg>
+            """);
+
+        try
+        {
+            using var bitmap = CustomIconLoader.TryLoad(path, null, out var repair);
+            Assert.NotNull(bitmap);
+            Assert.Null(repair);
+            Assert.Equal(128, bitmap.Width);
+            Assert.Equal(128, bitmap.Height);
+            Assert.True(CountVisiblePixels(bitmap) > 0);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData("<svg xmlns='http://www.w3.org/2000/svg'><image href='https://example.invalid/icon.png'/></svg>")]
+    [InlineData("<svg xmlns='http://www.w3.org/2000/svg' onload='alert(1)'><rect width='10' height='10'/></svg>")]
+    [InlineData("<!DOCTYPE svg [<!ENTITY x 'boom'>]><svg xmlns='http://www.w3.org/2000/svg'><text>&x;</text></svg>")]
+    public void CustomIconLoader_RejectsUnsafeSvg(string svg)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"traycharge-icon-{Guid.NewGuid():N}.svg");
+        File.WriteAllText(path, svg);
+
+        try
+        {
+            using var bitmap = CustomIconLoader.TryLoad(path, null, out var repair);
+            Assert.Null(bitmap);
+            Assert.Contains("failed to decode", repair, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void CustomIconLoader_MissingFileFallsBackToBuiltIn()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"missing-traycharge-icon-{Guid.NewGuid():N}.svg");
+        using var bitmap = CustomIconLoader.TryLoad(path, null, out var repair);
+
+        Assert.Null(bitmap);
+        Assert.Contains("not found", repair, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void TooltipBuilder_TruncatesToWindowsLimit()
     {
         var many = Enumerable.Range(1, 20)

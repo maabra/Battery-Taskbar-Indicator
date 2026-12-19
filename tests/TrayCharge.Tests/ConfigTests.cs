@@ -80,7 +80,7 @@ public sealed class ConfigTests : IDisposable
         var cfg = new AppConfig
         {
             General = { BasePollMs = 1 },
-            Appearance = { TintOpacity = 5.0, FontFamily = "NonExistentFont123" },
+            Appearance = { TintOpacity = 5.0, FontFamily = "NonExistentFont123", FontOutlineWidth = 5.0 },
             Alerts = { Warning = 10, Critical = 20, Emergency = 30 },
             Devices =
             {
@@ -103,6 +103,7 @@ public sealed class ConfigTests : IDisposable
         Assert.Equal(1.0, cfg.Appearance.TintOpacity);
         Assert.Equal(ConfigRepairer.MinPollMs, cfg.General.BasePollMs);
         Assert.Equal("Inter", cfg.Appearance.FontFamily);
+        Assert.Equal(3.0, cfg.Appearance.FontOutlineWidth);
         Assert.Null(cfg.Devices["dev1"].CustomIconPath);
         Assert.True(cfg.Alerts.Warning > cfg.Alerts.Critical && cfg.Alerts.Critical > cfg.Alerts.Emergency);
         Assert.Single(cfg.Groups);
@@ -124,5 +125,46 @@ public sealed class ConfigTests : IDisposable
         Assert.NotNull(v0["groups"]);
         Assert.NotNull(v0["devices"]);
         Assert.NotEmpty(msgs);
+    }
+
+    [Fact]
+    public void FullConfigIO_RoundTripsEveryConfigSection()
+    {
+        var path = Path.Combine(_dir, "full-config.json");
+        var source = new AppConfig
+        {
+            General = { StartWithOS = true, BasePollMs = 45_000 },
+            Devices = { ["device-1"] = new DeviceSettings { Alias = "Desk Mouse", Hidden = true, LowThreshold = 15 } },
+            Groups = { new TrayGroup { Id = "group-1", Name = "Desk", DeviceIds = ["device-1"] } },
+            Appearance = { FontFamily = "Consolas", FontWeight = 500, FontOutlineWidth = 2.25 },
+            Alerts = { Sound = false, QuietHours = { Enabled = true, Start = "22:30", End = "06:15" } }
+        };
+
+        FullConfigIO.Export(path, source);
+        var imported = new AppConfig();
+        FullConfigIO.Import(path, imported);
+
+        Assert.True(imported.General.StartWithOS);
+        Assert.Equal(45_000, imported.General.BasePollMs);
+        Assert.Equal("Desk Mouse", imported.Devices["device-1"].Alias);
+        Assert.True(imported.Devices["device-1"].Hidden);
+        Assert.Equal(15, imported.Devices["device-1"].LowThreshold);
+        Assert.Equal("Desk", Assert.Single(imported.Groups).Name);
+        Assert.Equal("Consolas", imported.Appearance.FontFamily);
+        Assert.Equal(2.25, imported.Appearance.FontOutlineWidth);
+        Assert.False(imported.Alerts.Sound);
+        Assert.Equal("22:30", imported.Alerts.QuietHours.Start);
+        Assert.Equal("06:15", imported.Alerts.QuietHours.End);
+    }
+
+    [Fact]
+    public void FullConfigIO_RejectsFutureSchemaWithoutChangingTarget()
+    {
+        var path = Path.Combine(_dir, "future-config.json");
+        File.WriteAllText(path, """{"schemaVersion":999,"general":{"basePollMs":60000}}""");
+        var target = new AppConfig();
+
+        Assert.Throws<InvalidDataException>(() => FullConfigIO.Import(path, target));
+        Assert.Equal(30_000, target.General.BasePollMs);
     }
 }
