@@ -81,6 +81,8 @@ public sealed class AppController : IDisposable
         providers.Add(new UPowerProvider());
         providers.Add(new BlueZProvider());
         providers.Add(new MacIoRegProvider());
+        providers.Add(new MacGameControllerProvider(log));
+        providers.Add(new MacCoreBluetoothProvider(log));
 
         if (Config.General.DemoDevices)
             providers.Add(SimulatedProvider);
