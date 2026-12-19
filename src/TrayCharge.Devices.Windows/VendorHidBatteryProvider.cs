@@ -26,6 +26,17 @@ public sealed class VendorHidBatteryProvider : IDeviceProvider
     [
         new VxeVendorProtocol(),
         new FlydigiVendorProtocol(),
+        new LogitechHidppVendorProtocol(),
+        new RazerVendorProtocol(),
+        new RaigorVendorProtocol(),
+        new PlayStationVendorProtocol(),
+        new SwitchProVendorProtocol(),
+        new LamzuVendorProtocol(),
+        new VgnZhouVendorProtocol(),
+        new ZowieEcCwVendorProtocol(),
+        new ZowieDwVendorProtocol(),
+        new MchoseMouseVendorProtocol(),
+        new MchoseKeyboardVendorProtocol(),
     ];
 
     private const uint GenericRead = 0x80000000;
@@ -83,7 +94,8 @@ public sealed class VendorHidBatteryProvider : IDeviceProvider
 
             foreach (var protocol in Protocols)
             {
-                if (!vid.Equals(protocol.VidToken, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!vid.Equals(protocol.VidToken, StringComparison.OrdinalIgnoreCase)
+                    && protocol.VidTokens?.Contains(vid, StringComparer.OrdinalIgnoreCase) != true) continue;
                 if (protocol.Pids is { } pids && !pids.Contains(pid)) continue;
 
                 var key = $"{vid}:{pid}";
@@ -92,7 +104,7 @@ public sealed class VendorHidBatteryProvider : IDeviceProvider
                 Device? device = null;
                 try
                 {
-                    device = await Task.Run(() => ProbeCollection(path, protocol), ct).ConfigureAwait(false);
+                    device = await Task.Run(() => ProbeCollection(path, protocol, infos), ct).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex)
@@ -138,7 +150,7 @@ public sealed class VendorHidBatteryProvider : IDeviceProvider
         return end == start + 4 ? interfacePath[start..end].ToLowerInvariant() : null;
     }
 
-    private Device? ProbeCollection(string interfacePath, IVendorBatteryProtocol protocol)
+    private Device? ProbeCollection(string interfacePath, IVendorBatteryProtocol protocol, IReadOnlyList<DeviceInformation>? allInfos = null)
     {
         using var handle = CreateFile(
             interfacePath,
@@ -160,32 +172,38 @@ public sealed class VendorHidBatteryProvider : IDeviceProvider
             if (!protocol.MatchesCollection(caps.UsagePage, caps.InputReportByteLength, caps.OutputReportByteLength))
                 return null; // not this protocol's battery collection (mouse/keyboard/etc.)
 
+            if (protocol.IsPassive)
+                return ProbePassive(handle, interfacePath, protocol, caps);
+
+            if (protocol.UsesSplitChannels)
+                return ProbeSplit(handle, interfacePath, protocol, caps, allInfos);
+
+            if (protocol.UsesFeatureReports)
+                return ProbeFeature(handle, interfacePath, protocol, caps);
+
+            var pid = ExtractToken(interfacePath, "pid_") ?? "0000";
             var queries = protocol.BuildQueries(caps.UsagePage, caps.InputReportByteLength, caps.OutputReportByteLength);
+            var multiDeadline = Environment.TickCount64 + protocol.ReadRetryDeadlineMs;
             for (var i = 0; i < queries.Count; i++)
             {
                 var response = Transact(handle, queries[i], Math.Max((int)caps.InputReportByteLength, 64));
-                if (response is null) continue;
-                var reading = protocol.Parse(i, caps.UsagePage, response);
-                if (reading is not { } vr || !vr.IsSane) continue;
-
-                var pid = ExtractToken(interfacePath, "pid_") ?? "0000";
-                var name = ReadProductString(handle) ?? protocol.FallbackName(pid);
-                var charging = vr.Charging && vr.Percent < 100
-                    ? ChargingState.Charging
-                    : vr.Charging
-                        ? ChargingState.Full
-                        : ChargingState.Discharging;
-                return new Device
+                if (response is not null)
                 {
-                    Id = DeviceFingerprint.Compute(DeviceFingerprint.GuessCategory(name), protocol.VidToken, pid, name),
-                    Name = name,
-                    Category = DeviceFingerprint.GuessCategory(name),
-                    BatteryPct = vr.Percent,
-                    ChargingState = charging,
-                    ConnectionType = vr.Connection,
-                    VoltageMv = vr.VoltageMv,
-                    Source = protocol.Name
-                };
+                    var reading = protocol.Parse(i, caps.UsagePage, response, pid);
+                    if (reading is { } vr && vr.IsSane)
+                        return BuildDevice(handle, interfacePath, protocol, vr.Percent, vr.Charging, vr.Connection, vr.VoltageMv, vr.Model);
+                }
+
+                // Multi-frame replies (e.g. Raigor streams its status page as 8-byte frames):
+                // keep reading until one frame parses or the deadline passes.
+                while (protocol.ReadRetryDeadlineMs > 0 && Environment.TickCount64 < multiDeadline)
+                {
+                    var frame = ReadReport(handle, Math.Max((int)caps.InputReportByteLength, 64));
+                    if (frame is null) break;
+                    var r = protocol.Parse(i, caps.UsagePage, frame, pid);
+                    if (r is { } vr && vr.IsSane)
+                        return BuildDevice(handle, interfacePath, protocol, vr.Percent, vr.Charging, vr.Connection, vr.VoltageMv, vr.Model);
+                }
             }
 
             return null;
@@ -197,26 +215,111 @@ public sealed class VendorHidBatteryProvider : IDeviceProvider
     }
 
     /// <summary>
+    /// Feature-report probe for protocols like Razer: SendFeature + GetFeature with
+    /// per-query retries (busy receivers answer 0x01 until ready). Combines the
+    /// battery-level query with the charging-flag query; percent comes from the
+    /// first reading that actually carries one.
+    /// </summary>
+    private static Device? ProbeFeature(SafeFileHandle handle, string interfacePath, IVendorBatteryProtocol protocol, in HidCaps caps)
+    {
+        var featLen = (int)caps.FeatureReportByteLength > 0 ? (int)caps.FeatureReportByteLength : 91;
+        var pid = ExtractToken(interfacePath, "pid_") ?? "0000";
+        var queries = protocol.BuildFeatureQueries((ushort)featLen, pid);
+
+        int? percent = null;
+        var charging = false;
+        var sawReading = false;
+        for (var qi = 0; qi < queries.Count; qi++)
+        {
+            for (var attempt = 0; attempt < protocol.MaxAttempts; attempt++)
+            {
+                var reply = TransactFeature(handle, queries[qi], featLen, protocol.FeatureReadDelayMs);
+                if (reply is not null)
+                {
+                    var reading = protocol.Parse(qi, caps.UsagePage, reply, pid);
+                    if (reading is { } vr && vr.IsSane)
+                    {
+                        sawReading = true;
+                        if (vr.PercentKnown && percent is null) percent = vr.Percent;
+                        charging |= vr.Charging;
+                        break;
+                    }
+                }
+
+                System.Threading.Thread.Sleep(15); // give a busy receiver time before retrying
+            }
+        }
+
+        // A sane reply with PercentKnown=false (e.g. Lamzu's "not linked" 0) still identifies the device.
+        return sawReading
+            ? BuildDevice(handle, interfacePath, protocol, percent ?? 0, charging, protocol.ConnectionFor(pid), null, null)
+            : null;
+    }
+
+    private static Device BuildDevice(SafeFileHandle handle, string interfacePath, IVendorBatteryProtocol protocol, int percent, bool charging, ConnectionType connection, int? voltageMv, string? model)
+    {
+        var pid = ExtractToken(interfacePath, "pid_") ?? "0000";
+        var vid = ExtractToken(interfacePath, "vid_") ?? protocol.VidToken;
+        var product = ReadProductString(handle);
+        var name = protocol.NameFor(product, vid, pid) ?? product ?? model ?? protocol.FallbackName(vid, pid);
+        var state = charging && percent < 100
+            ? ChargingState.Charging
+            : charging
+                ? ChargingState.Full
+                : ChargingState.Discharging;
+        return new Device
+        {
+            Id = DeviceFingerprint.Compute(DeviceFingerprint.GuessCategory(name), protocol.VidToken, pid, name),
+            Name = name,
+            Category = DeviceFingerprint.GuessCategory(name),
+            BatteryPct = percent,
+            ChargingState = state,
+            ConnectionType = connection,
+            VoltageMv = voltageMv,
+            Source = protocol.Name
+        };
+    }
+
+    private static byte[]? TransactFeature(SafeFileHandle handle, byte[] request, int length, int delayMs = 0)
+    {
+        if (!HidD_SetFeature(handle, request)) return null;
+        if (delayMs > 0) System.Threading.Thread.Sleep(delayMs); // some dongles need time to prepare the reply
+        var buffer = new byte[length];
+        return HidD_GetFeature(handle, buffer, (uint)length) ? buffer : null;
+    }
+
+    /// <summary>
     /// Overlapped write-then-read transaction with a timeout, so a sleeping device
     /// that never replies cannot hang the poll loop. Returns the input report or null.
     /// </summary>
     private static byte[]? Transact(SafeFileHandle handle, byte[] request, int responseLength)
     {
-        // Overlapped write (the handle was opened with FILE_FLAG_OVERLAPPED).
+        return WriteReport(handle, request) ? ReadReport(handle, responseLength) : null;
+    }
+
+    /// <summary>One overlapped output-report write with timeout; the handle was opened with FILE_FLAG_OVERLAPPED.</summary>
+    private static bool WriteReport(SafeFileHandle handle, byte[] request)
+    {
         using var writeEvent = new ManualResetEvent(false);
         var writeOv = default(NativeOverlapped);
         writeOv.EventHandle = writeEvent.SafeWaitHandle.DangerousGetHandle();
         if (!WriteFile(handle, request, request.Length, out _, ref writeOv))
         {
-            if (Marshal.GetLastWin32Error() != ErrorIoPending) return null;
+            if (Marshal.GetLastWin32Error() != ErrorIoPending) return false;
             if (!writeEvent.WaitOne(ReadTimeoutMs))
             {
                 CancelIoEx(handle, ref writeOv);
-                return null;
+                return false;
             }
         }
+        return true;
+    }
 
-        // Overlapped read with timeout.
+    private static byte[]? ReadReport(SafeFileHandle handle, int responseLength) => ReadReport(handle, responseLength, ReadTimeoutMs);
+
+    /// <summary>One overlapped input-report read with timeout; shared by Transact, passive probes, multi-frame replies and split-channel probes.</summary>
+    private static byte[]? ReadReport(SafeFileHandle handle, int responseLength, int timeoutMs)
+    {
         var buffer = new byte[responseLength];
         using var readEvent = new ManualResetEvent(false);
         var readOv = default(NativeOverlapped);
@@ -224,7 +327,7 @@ public sealed class VendorHidBatteryProvider : IDeviceProvider
         if (!ReadFile(handle, buffer, buffer.Length, out _, ref readOv))
         {
             if (Marshal.GetLastWin32Error() != ErrorIoPending) return null;
-            if (!readEvent.WaitOne(ReadTimeoutMs))
+            if (!readEvent.WaitOne(timeoutMs))
             {
                 CancelIoEx(handle, ref readOv);
                 return null;
@@ -233,6 +336,91 @@ public sealed class VendorHidBatteryProvider : IDeviceProvider
 
         if (!GetOverlappedResult(handle, ref readOv, out var read, false)) return null;
         return read > 0 ? buffer.AsSpan(0, read).ToArray() : null;
+    }
+
+    /// <summary>
+    /// Split-channel probe (ZOWIE DW/U2): the battery query is written to the command collection
+    /// (usage page FF03), but the reply arrives as an input report on a sibling collection
+    /// (usage page FF04) of the same device. Find that sibling, flush stale frames, write the
+    /// query, then listen on the reply channel until a frame parses or the deadline passes.
+    /// </summary>
+    private static Device? ProbeSplit(SafeFileHandle cmdHandle, string cmdPath, IVendorBatteryProtocol protocol, in HidCaps caps, IReadOnlyList<DeviceInformation>? allInfos)
+    {
+        if (allInfos is null) return null;
+        var vid = ExtractToken(cmdPath, "vid_");
+        var pid = ExtractToken(cmdPath, "pid_");
+        if (vid is null || pid is null) return null;
+
+        foreach (var info in allInfos)
+        {
+            if (string.Equals(info.Id, cmdPath, StringComparison.OrdinalIgnoreCase)) continue;
+            if (!vid.Equals(ExtractToken(info.Id, "vid_"), StringComparison.OrdinalIgnoreCase)) continue;
+            if (!pid.Equals(ExtractToken(info.Id, "pid_"), StringComparison.OrdinalIgnoreCase)) continue;
+
+            using var replyHandle = CreateFile(
+                info.Id,
+                GenericRead | GenericWrite,
+                FileShareRead | FileShareWrite,
+                IntPtr.Zero,
+                OpenExisting,
+                FileAttributeNormal | FileFlagOverlapped,
+                IntPtr.Zero);
+            if (replyHandle.IsInvalid) continue;
+
+            if (!HidD_GetPreparsedData(replyHandle, out var preparsed) || preparsed == IntPtr.Zero) continue;
+            try
+            {
+                if (HidP_GetCaps(preparsed, out var rcaps) != 0) continue;
+                if (!protocol.MatchesReplyCollection(rcaps.UsagePage, rcaps.InputReportByteLength, rcaps.OutputReportByteLength)) continue;
+
+                var replyLen = Math.Max((int)rcaps.InputReportByteLength, 64);
+                ReadReport(replyHandle, replyLen, 50); // flush stale frames (the reference driver's Flush())
+
+                var queries = protocol.BuildQueries(caps.UsagePage, caps.InputReportByteLength, caps.OutputReportByteLength);
+                foreach (var query in queries)
+                {
+                    if (!WriteReport(cmdHandle, query)) break;
+                    var deadline = Environment.TickCount64 + protocol.SplitReadDeadlineMs;
+                    while (Environment.TickCount64 < deadline)
+                    {
+                        var left = (int)(deadline - Environment.TickCount64);
+                        var frame = ReadReport(replyHandle, replyLen, Math.Max(left, 1));
+                        if (frame is null || frame.Length < 5) break; // deadline passed or a short frame
+                        var reading = protocol.Parse(0, caps.UsagePage, frame, pid);
+                        if (reading is { } vr && vr.IsSane)
+                            return BuildDevice(cmdHandle, cmdPath, protocol, vr.Percent, vr.Charging, vr.Connection, vr.VoltageMv, vr.Model);
+                    }
+                }
+                return null; // matching reply channel found but no plausible battery frame arrived
+            }
+            finally
+            {
+                HidD_FreePreparsedData(preparsed);
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Passive probe for protocols that broadcast battery inside regular input reports
+    /// (DualShock 4 / DualSense, Switch Pro controllers, listen-only receivers): nothing is
+    /// written, we just listen for a few hundred ms and parse the first report that carries
+    /// a reading.
+    /// </summary>
+    private static Device? ProbePassive(SafeFileHandle handle, string interfacePath, IVendorBatteryProtocol protocol, in HidCaps caps)
+    {
+        var pid = ExtractToken(interfacePath, "pid_") ?? "0000";
+        var bufferLen = Math.Max((int)caps.InputReportByteLength, 64);
+        var deadline = Environment.TickCount64 + 700;
+        while (Environment.TickCount64 < deadline)
+        {
+            var report = ReadReport(handle, bufferLen);
+            if (report is null) continue;
+            var reading = protocol.ParsePassive(report, caps.InputReportByteLength, pid);
+            if (reading is { } vr && vr.IsSane)
+                return BuildDevice(handle, interfacePath, protocol, vr.Percent, vr.Charging, vr.Connection, vr.VoltageMv, vr.Model);
+        }
+        return null;
     }
 
     private static string? ReadProductString(SafeFileHandle handle)
@@ -310,6 +498,12 @@ public sealed class VendorHidBatteryProvider : IDeviceProvider
 
     [DllImport("hid.dll", SetLastError = true)]
     private static extern bool HidD_GetPreparsedData(SafeFileHandle hidDeviceObject, out IntPtr preparsedData);
+
+    [DllImport("hid.dll", SetLastError = true)]
+    private static extern bool HidD_SetFeature(SafeFileHandle hidDeviceObject, byte[] reportBuffer);
+
+    [DllImport("hid.dll", SetLastError = true)]
+    private static extern bool HidD_GetFeature(SafeFileHandle hidDeviceObject, byte[] reportBuffer, uint reportBufferLength);
 
     [DllImport("hid.dll")]
     private static extern uint HidP_GetCaps(IntPtr preparsedData, out HidCaps capabilities);

@@ -315,7 +315,7 @@ public sealed class SettingsWindow : Window
         var stack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
         foreach (var size in new[] { 16, 24, 32 })
         {
-            var png = _renderer.RenderPng(grp, devs, _controller.Config.Appearance, size, darkTaskbar: dark);
+            var png = _renderer.RenderPng(grp, devs, _controller.Config.Appearance, size, darkTaskbar: dark, showPercent: grp.ShowPercent);
             using var ms = new MemoryStream(png);
             stack.Children.Add(new Image { Source = new Bitmap(ms), Width = size, Height = size });
         }
@@ -532,7 +532,7 @@ public sealed class SettingsWindow : Window
             var grp = _controller.Config.Groups[i];
             var idx = i;
             var groupDevs = grp.DeviceIds.Where(map.ContainsKey).Select(id => map[id]).ToList();
-            var png = _renderer.RenderPng(grp, groupDevs, _controller.Config.Appearance, 32, darkTaskbar: true);
+            var png = _renderer.RenderPng(grp, groupDevs, _controller.Config.Appearance, 32, darkTaskbar: true, showPercent: grp.ShowPercent);
             using var ms = new MemoryStream(png);
 
             var memberList = new StackPanel { Spacing = 4 };
@@ -689,7 +689,7 @@ public sealed class SettingsWindow : Window
             btn.Click += (_, _) =>
             {
                 _controller.PushUndoSnapshot();
-                ThemePresets.Apply(a, preset);
+                ThemePresets.Apply(_controller.Config, preset);
                 _controller.ApplyConfigLive();
                 RefreshAll();
             };
@@ -1097,6 +1097,24 @@ public sealed class SettingsWindow : Window
         aliasBox.LostFocus += (_, _) => aliasUndoCaptured = false;
         _inspectorPanel.Children.Add(MakeRow("Alias", aliasBox));
         _inspectorPanel.Children.Add(MakeToggle("Hidden from tray", ds.Hidden, v => { ds.Hidden = v; _controller.ApplyConfigLive(); }));
+
+        // Category override: lets users fix misdetected device types (glyph + labeling follow it).
+        var catItems = new List<string> { "Auto" };
+        catItems.AddRange(Enum.GetNames<DeviceCategory>());
+        var catCombo = new ComboBox
+        {
+            ItemsSource = catItems,
+            SelectedItem = string.IsNullOrWhiteSpace(ds.CategoryOverride) ? "Auto" : ds.CategoryOverride
+        };
+        catCombo.SelectionChanged += (_, _) =>
+        {
+            if (catCombo.SelectedItem is not string sel) return;
+            _controller.PushUndoSnapshot();
+            ds.CategoryOverride = sel == "Auto" ? null : sel;
+            _controller.ApplyConfigLive();
+        };
+        _inspectorPanel.Children.Add(MakeRow("Category override", catCombo));
+
         _inspectorPanel.Children.Add(BuildCustomIconEditor(ds.CustomIconPath, path => ds.CustomIconPath = path));
 
         var customLow = MakeSlider(5, 60, ds.LowThreshold ?? _controller.Config.Alerts.Warning, 1, v =>
@@ -1152,6 +1170,16 @@ public sealed class SettingsWindow : Window
             }
         };
         _inspectorPanel.Children.Add(MakeRow("Icon Style", styleCombo));
+
+        // ShowPercent is honored by the renderer: text-centric styles drop the number
+        // (or fall back to glyph + fill) when this is off; presets rely on it too.
+        _inspectorPanel.Children.Add(MakeToggle("Show percentage text", grp.ShowPercent, v =>
+        {
+            _controller.PushUndoSnapshot();
+            grp.ShowPercent = v;
+            _controller.ApplyConfigLive();
+            RefreshPreviewBanner();
+        }));
     }
 
     private Control BuildCustomIconEditor(string? path, Action<string?> setPath)

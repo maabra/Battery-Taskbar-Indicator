@@ -182,8 +182,11 @@ public sealed class AppController : IDisposable
         var list = DeviceManager.GetDevices();
         return list.Select(d =>
         {
-            if (Config.Devices.TryGetValue(d.Id, out var ds) && !string.IsNullOrWhiteSpace(ds.Alias))
-                return d with { CustomAlias = ds.Alias };
+            if (!Config.Devices.TryGetValue(d.Id, out var ds)) return d;
+            if (!string.IsNullOrWhiteSpace(ds.Alias))
+                d = d with { CustomAlias = ds.Alias };
+            if (DeviceCategoryParsing.TryParse(ds.CategoryOverride, out var cat) && cat != d.Category)
+                d = d with { Category = cat };
             return d;
         }).ToList();
     }
@@ -202,7 +205,7 @@ public sealed class AppController : IDisposable
                 Name = d.DisplayName,
                 DeviceIds = [d.Id],
                 Layout = GroupLayout.Single,
-                Style = IconStyle.SolidBar
+                Style = Config.Appearance.DefaultStyle
             })
             .ToList();
     }

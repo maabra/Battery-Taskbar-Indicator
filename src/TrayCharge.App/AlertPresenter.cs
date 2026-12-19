@@ -30,7 +30,8 @@ public sealed class AlertPresenter
             var win = new Window
             {
                 Width = 320,
-                SizeToContent = SizeToContent.Height,
+                MaxWidth = 420,
+                SizeToContent = SizeToContent.WidthAndHeight,
                 SystemDecorations = SystemDecorations.None,
                 Topmost = true,
                 ShowInTaskbar = false,
@@ -49,15 +50,21 @@ public sealed class AlertPresenter
                         {
                             new TextBlock
                             {
-                                Text = title.ToUpperInvariant(),
+                                // Uppercase + heavy weight cramps glyphs together; keep the
+                                // level word in title case with breathing room so spacing reads
+                                // correctly at small sizes.
+                                Text = title,
                                 FontSize = 11,
-                                FontWeight = FontWeight.Bold,
+                                FontWeight = FontWeight.SemiBold,
+                                LetterSpacing = 0.6,
                                 Foreground = new SolidColorBrush(accent)
                             },
                             new TextBlock
                             {
                                 Text = message,
                                 FontSize = 12,
+                                FontWeight = FontWeight.Normal,
+                                LetterSpacing = 0.2,
                                 Foreground = Brushes.White,
                                 TextWrapping = TextWrapping.Wrap
                             }
@@ -68,18 +75,20 @@ public sealed class AlertPresenter
 
             win.PointerPressed += (_, _) => win.Close();
 
+            _osdWindow = win;
+            win.Show();
+
             var screen = win.Screens.Primary;
             if (screen is not null)
             {
                 var wa = screen.WorkingArea;
                 var scale = screen.Scaling > 0 ? screen.Scaling : 1.0;
+                var w = (int)Math.Ceiling(win.Bounds.Width * scale);
+                var h = (int)Math.Ceiling(win.Bounds.Height * scale);
                 win.Position = new PixelPoint(
-                    wa.Right - (int)(336 * scale),
-                    wa.Bottom - (int)(108 * scale));
+                    wa.Right - w - (int)(16 * scale),
+                    wa.Bottom - h - (int)(16 * scale));
             }
-
-            _osdWindow = win;
-            win.Show();
 
             _closeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
             _closeTimer.Tick += (_, _) =>

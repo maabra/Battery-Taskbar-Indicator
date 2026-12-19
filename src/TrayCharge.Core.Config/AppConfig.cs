@@ -60,7 +60,11 @@ public enum IconStyle
     /// <summary>Device silhouette above the percentage, both tinted by state ("one icon per device").</summary>
     SilhouetteNumeric,
     /// <summary>Ring/arc gauge around the device silhouette ("Dark taskbar" ring style).</summary>
-    SilhouetteRing
+    SilhouetteRing,
+    /// <summary>Monochrome line-art glyph with the percentage beside it (taskbar-hub reference screenshot).</summary>
+    TaskbarMinimal,
+    /// <summary>Windows 11 system tray battery: bold rounded outline, level-tinted fill, bolt overlay when charging ("New Battery icons" reference).</summary>
+    Win11
 }
 
 public sealed class TrayGroup
@@ -103,6 +107,8 @@ public sealed class AppearanceConfig
     public StateColorsConfig StateColors { get; set; } = new();
     public double StateOpacity { get; set; } = 1.0;
     public bool AnimateCharging { get; set; } = true;
+    /// <summary>Style used for auto-generated groups (one icon per device) when the user has not saved explicit groups.</summary>
+    public IconStyle DefaultStyle { get; set; } = IconStyle.SolidBar;
     public string PresetName { get; set; } = "Blocky Industrial";
     public DynamicRulesConfig Rules { get; set; } = new();
 }

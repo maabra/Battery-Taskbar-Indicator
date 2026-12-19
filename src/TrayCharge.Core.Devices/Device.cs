@@ -63,6 +63,71 @@ public sealed record Device
     };
 }
 
+/// <summary>Lenient parsing for user-entered category overrides (config values are free text).</summary>
+public static class DeviceCategoryParsing
+{
+    private static readonly Dictionary<string, DeviceCategory> Synonyms = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["earbud"] = DeviceCategory.EarbudLeft,
+        ["earbuds"] = DeviceCategory.EarbudLeft,
+        ["bud"] = DeviceCategory.EarbudLeft,
+        ["ear"] = DeviceCategory.EarbudLeft,
+        ["chargingcase"] = DeviceCategory.Case,
+        ["case"] = DeviceCategory.Case,
+        ["controller"] = DeviceCategory.Gamepad,
+        ["pad"] = DeviceCategory.Gamepad,
+        ["gamecontrollers"] = DeviceCategory.Gamepad,
+        ["joystick"] = DeviceCategory.Gamepad,
+        ["headphone"] = DeviceCategory.Headset,
+        ["headphones"] = DeviceCategory.Headset,
+        ["computer"] = DeviceCategory.Laptop,
+        ["notebook"] = DeviceCategory.Laptop,
+        ["pen"] = DeviceCategory.Stylus,
+        ["styluspen"] = DeviceCategory.Stylus,
+    };
+
+    /// <summary>
+    /// Parses free-text category names such as "earbud left", "EarbudLeft" or "game pad".
+    /// Null/empty/"auto" means no override and returns false.
+    /// </summary>
+    public static bool TryParse(string? text, out DeviceCategory category)
+    {
+        category = DeviceCategory.Other;
+        if (string.IsNullOrWhiteSpace(text)) return false;
+
+        var normalized = new string(text.Where(char.IsLetterOrDigit).ToArray());
+        if (normalized.Length == 0 || normalized.Equals("auto", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        foreach (var name in Enum.GetNames<DeviceCategory>())
+        {
+            var compact = new string(name.Where(char.IsLetterOrDigit).ToArray());
+            if (compact.Equals(normalized, StringComparison.OrdinalIgnoreCase))
+            {
+                category = Enum.Parse<DeviceCategory>(name);
+                return true;
+            }
+        }
+
+        if (Synonyms.TryGetValue(normalized, out var synonym))
+        {
+            category = synonym;
+            return true;
+        }
+
+        // Tolerate a trailing/leading 's' on plurals like "mice"/"mouse" or "headsets".
+        if (normalized.EndsWith('s') &&
+            Enum.TryParse<DeviceCategory>(normalized[..^1] + string.Empty, ignoreCase: true, out var singular) &&
+            Enum.IsDefined(singular))
+        {
+            category = singular;
+            return true;
+        }
+
+        return false;
+    }
+}
+
 public static class DeviceFingerprint
 {
     /// <summary>

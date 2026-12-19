@@ -14,9 +14,10 @@ public sealed class IconRenderer
         bool darkTaskbar = true,
         int carouselIndex = 0,
         SKBitmap? customIcon = null,
-        double pulsePhase = 0.0)
+        double pulsePhase = 0.0,
+        bool showPercent = true)
     {
-        using var bmp = Render(group, devices, a, sizePx, darkTaskbar, carouselIndex, customIcon, pulsePhase);
+        using var bmp = Render(group, devices, a, sizePx, darkTaskbar, carouselIndex, customIcon, pulsePhase, showPercent);
         using var img = SKImage.FromBitmap(bmp);
         using var data = img.Encode(SKEncodedImageFormat.Png, 100);
         return data.ToArray();
@@ -30,7 +31,8 @@ public sealed class IconRenderer
         bool darkTaskbar = true,
         int carouselIndex = 0,
         SKBitmap? customIcon = null,
-        double pulsePhase = 0.0)
+        double pulsePhase = 0.0,
+        bool showPercent = true)
     {
         sizePx = Math.Clamp(sizePx, 12, 256);
         var info = new SKImageInfo(sizePx, sizePx, SKColorType.Rgba8888, SKAlphaType.Premul);
@@ -69,7 +71,7 @@ public sealed class IconRenderer
         {
             case GroupLayout.Carousel:
                 var dev = devices[Math.Abs(carouselIndex) % devices.Count];
-                DrawSingleDevice(canvas, rect, dev, group.Style, a, trackColor, fgColor, aa, pulsePhase);
+                DrawSingleDevice(canvas, rect, dev, group.Style, a, trackColor, fgColor, aa, pulsePhase, showPercent);
                 break;
 
             case GroupLayout.SideBySide:
@@ -85,7 +87,7 @@ public sealed class IconRenderer
                 break;
 
             default: // Single
-                DrawSingleDevice(canvas, rect, devices[0], group.Style, a, trackColor, fgColor, aa, pulsePhase);
+                DrawSingleDevice(canvas, rect, devices[0], group.Style, a, trackColor, fgColor, aa, pulsePhase, showPercent);
                 break;
         }
 
@@ -94,8 +96,28 @@ public sealed class IconRenderer
 
     private static void DrawSingleDevice(
         SKCanvas canvas, SKRect rect, Device d, IconStyle style,
-        AppearanceConfig a, SKColor track, SKColor fg, bool aa, double pulse)
+        AppearanceConfig a, SKColor track, SKColor fg, bool aa, double pulse, bool showPercent = true)
     {
+        // When the group hides the percentage, text-centric styles fall back to
+        // glyph + fill representations instead of rendering an empty tile.
+        if (!showPercent)
+        {
+            switch (style)
+            {
+                case IconStyle.Numeric:
+                case IconStyle.Badge:
+                case IconStyle.BadgeOutline:
+                    DrawSilhouetteBar(canvas, rect, d, a, track, fg, aa, pulse);
+                    return;
+                case IconStyle.SilhouetteNumeric:
+                    DrawSilhouetteNumeric(canvas, rect, d, a, fg, aa, pulse, showPercent: false);
+                    return;
+                case IconStyle.TaskbarMinimal:
+                    DrawTaskbarMinimal(canvas, rect, d, a, fg, aa, pulse, showPercent: false);
+                    return;
+            }
+        }
+
         switch (style)
         {
             case IconStyle.Segmented:
@@ -124,6 +146,12 @@ public sealed class IconRenderer
                 break;
             case IconStyle.SilhouetteNumeric:
                 DrawSilhouetteNumeric(canvas, rect, d, a, fg, aa, pulse);
+                break;
+            case IconStyle.TaskbarMinimal:
+                DrawTaskbarMinimal(canvas, rect, d, a, fg, aa, pulse);
+                break;
+            case IconStyle.Win11:
+                DrawWin11(canvas, rect, d, a, fg, aa, pulse);
                 break;
             case IconStyle.SilhouetteRing:
                 DrawSilhouetteRing(canvas, rect, d, a, track, fg, aa, pulse);
@@ -436,19 +464,51 @@ public sealed class IconRenderer
     /// <summary>
     /// "One icon per device" look: category silhouette tinted by state above the percentage.
     /// </summary>
-    private static void DrawSilhouetteNumeric(SKCanvas canvas, SKRect rect, Device d, AppearanceConfig a, SKColor fg, bool aa, double pulse)
+    private static void DrawSilhouetteNumeric(SKCanvas canvas, SKRect rect, Device d, AppearanceConfig a, SKColor fg, bool aa, double pulse, bool showPercent = true)
     {
         var color = ResolveStateColor(d, a, pulse);
-        var glyphH = rect.Height * 0.58f;
+        var glyphH = showPercent ? rect.Height * 0.58f : rect.Height * 0.94f;
         var glyphArea = new SKRect(rect.Left + rect.Width * 0.08f, rect.Top, rect.Right - rect.Width * 0.08f, rect.Top + glyphH);
 
         var glyphColor = d.IsConnected ? color : ParseColor(a.StateColors.Disconnected, fg);
         using var glyphPaint = new SKPaint { Color = glyphColor, Style = SKPaintStyle.Fill, IsAntialias = aa };
         IconLibrary.DrawCategoryGlyph(canvas, d.Category, glyphArea, glyphPaint);
 
+        if (!showPercent) return;
+
         var text = d.BatteryPct.HasValue ? d.BatteryPct.Value.ToString() : "?";
         var textArea = new SKRect(rect.Left, rect.Top + glyphH - rect.Height * 0.04f, rect.Right, rect.Bottom);
         DrawFittedText(canvas, text, textArea, d.IsConnected ? color : ParseColor(a.StateColors.Disconnected, fg), a, aa);
+    }
+
+    /// <summary>
+    /// Taskbar-hub reference look: monochrome line-art (stroked) device glyph on the
+    /// left and the plain percentage text beside it, as in the reference screenshot.
+    /// </summary>
+    private static void DrawTaskbarMinimal(SKCanvas canvas, SKRect rect, Device d, AppearanceConfig a, SKColor fg, bool aa, double pulse, bool showPercent = true)
+    {
+        var color = d.IsConnected ? ResolveStateColor(d, a, pulse) : ParseColor(a.StateColors.Disconnected, fg);
+
+        var glyphRight = showPercent ? rect.Left + rect.Height * 0.86f : rect.Right - rect.Width * 0.04f;
+        var glyph = new SKRect(
+            rect.Left + rect.Width * 0.04f,
+            rect.Top + rect.Height * 0.10f,
+            glyphRight,
+            rect.Bottom - rect.Height * 0.10f);
+        using var stroke = new SKPaint
+        {
+            Color = color,
+            Style = SKPaintStyle.Stroke,
+            StrokeWidth = Math.Max(1f, rect.Height * 0.055f),
+            IsAntialias = aa
+        };
+        IconLibrary.DrawCategoryGlyph(canvas, d.Category, glyph, stroke);
+
+        if (!showPercent) return;
+
+        var text = d.BatteryPct.HasValue ? d.BatteryPct.Value + "%" : "?";
+        var textArea = new SKRect(rect.Left + rect.Height * 0.92f, rect.Top, rect.Right, rect.Bottom);
+        DrawFittedText(canvas, text, textArea, color, a, aa);
     }
 
     /// <summary>
@@ -482,6 +542,50 @@ public sealed class IconRenderer
     /// <paramref name="outlineWidth"/> overrides the global font outline (0 disables it), useful for
     /// text drawn on top of solid fills where an outline would hurt legibility.
     /// </summary>
+    /// <summary>Windows 11 system-tray battery: bold rounded outline with a level-tinted fill,
+    /// filled terminal nub, bolt overlay while charging, X when the level is unknown.</summary>
+    private static void DrawWin11(SKCanvas canvas, SKRect rect, Device d, AppearanceConfig a, SKColor fg, bool aa, double pulse)
+    {
+        var gap = Math.Max(1f, rect.Width * 0.045f);
+        var tipW = Math.Max(2f, rect.Width * 0.10f);
+        var tipH = rect.Height * 0.36f;
+        var inset = rect.Height * 0.14f;
+        var body = Snap(new SKRect(rect.Left, rect.Top + inset, rect.Right - tipW - gap, rect.Bottom - inset), a.PixelSnap);
+        var tip = Snap(new SKRect(body.Right + gap, body.MidY - tipH / 2f, rect.Right, body.MidY + tipH / 2f), a.PixelSnap);
+        var r = Math.Min(body.Height * 0.30f, body.Width * 0.22f);
+        var stroke = Math.Max(1.6f, body.Height * 0.16f);
+
+        using var outlinePaint = new SKPaint { Color = fg, Style = SKPaintStyle.Stroke, StrokeWidth = stroke, IsAntialias = aa };
+        canvas.DrawRoundRect(body, r, r, outlinePaint);
+        using var tipPaint = new SKPaint { Color = fg, IsAntialias = aa };
+        canvas.DrawRoundRect(tip, tipH * 0.35f, tipH * 0.35f, tipPaint);
+
+        if (d.BatteryPct is null || !d.IsConnected)
+        {
+            var m = body;
+            m.Inflate(-stroke - body.Height * 0.18f, -stroke - body.Height * 0.18f);
+            using var xp = new SKPaint { Color = fg, Style = SKPaintStyle.Stroke, StrokeWidth = Math.Max(1.6f, stroke * 0.9f), StrokeCap = SKStrokeCap.Round, IsAntialias = aa };
+            canvas.DrawLine(m.Left, m.Top, m.Right, m.Bottom, xp);
+            canvas.DrawLine(m.Left, m.Bottom, m.Right, m.Top, xp);
+            return;
+        }
+
+        var inner = body;
+        inner.Inflate(-stroke * 0.5f - 1f, -stroke * 0.5f - 1f);
+        var pct = Math.Clamp(d.BatteryPct.Value, 0, 100) / 100f;
+        if (pct > 0 && inner.Width > 1f)
+        {
+            var fillW = Math.Max(stroke, inner.Width * pct);
+            var fill = Snap(new SKRect(inner.Left, inner.Top, inner.Left + fillW, inner.Bottom), a.PixelSnap);
+            var color = ResolveStateColor(d, a, pulse);
+            using var fillPaint = MakeFillPaint(color, a, aa);
+            canvas.DrawRoundRect(fill, Math.Max(0f, r - stroke * 0.5f), Math.Max(0f, r - stroke * 0.5f), fillPaint);
+        }
+
+        if (d.ChargingState == ChargingState.Charging)
+            IconLibrary.DrawBolt(canvas, body, fg, aa);
+    }
+
     private static void DrawFittedText(SKCanvas canvas, string text, SKRect area, SKColor color, AppearanceConfig a, bool aa, double outlineWidth = -1, SKColor? outlineColor = null)
     {
         var fontWeight = (SKFontStyleWeight)Math.Clamp(a.FontWeight, 100, 900);

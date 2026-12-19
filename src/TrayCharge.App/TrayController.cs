@@ -142,7 +142,7 @@ public sealed class TrayController : IDisposable
         {
             var groupDevices = ResolveGroupDevices(grp, devices);
             var customBmp = LoadCustomIconCached(ResolveCustomIconPath(grp, groupDevices));
-            var png = _renderer.RenderPng(grp, groupDevices, GetEffectiveAppearance(), sizePx, darkTaskbar, _carouselIndex, customBmp, _pulsePhase);
+            var png = _renderer.RenderPng(grp, groupDevices, GetEffectiveAppearance(), sizePx, darkTaskbar, _carouselIndex, customBmp, _pulsePhase, grp.ShowPercent);
             var winIcon = CreateWindowIcon(png);
 
             var ti = new TrayIcon
@@ -171,7 +171,7 @@ public sealed class TrayController : IDisposable
         {
             var groupDevices = ResolveGroupDevices(slot.Group, devices);
             var customBmp = LoadCustomIconCached(ResolveCustomIconPath(slot.Group, groupDevices));
-            var png = _renderer.RenderPng(slot.Group, groupDevices, app, sizePx, darkTaskbar, _carouselIndex, customBmp, _pulsePhase);
+            var png = _renderer.RenderPng(slot.Group, groupDevices, app, sizePx, darkTaskbar, _carouselIndex, customBmp, _pulsePhase, slot.Group.ShowPercent);
             slot.TrayIcon.Icon = CreateWindowIcon(png);
             slot.TrayIcon.ToolTipText = BuildTooltip(groupDevices);
         }

@@ -217,4 +217,136 @@ public sealed class TrayTests
             if (bmp.GetPixel(x, y).Alpha > 0) count++;
         return count;
     }
+
+    [Fact]
+    public void RenderStyleGallery_WritesPreviewPng()
+    {
+        var renderer = new IconRenderer();
+        var styles = Enum.GetValues<IconStyle>();
+        var levels = new (int? Pct, ChargingState Charge)[]
+        {
+            (82, ChargingState.Discharging),
+            (35, ChargingState.Discharging),
+            (8, ChargingState.Discharging),
+            (70, ChargingState.Charging),
+        };
+
+        const int cell = 56, gap = 6;
+        var width = styles.Length * (4 * cell + 3 * gap) + gap;
+        var height = styles.Length * (cell + gap) + gap;
+        using var sheet = new SKBitmap(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul));
+        using (var canvas = new SKCanvas(sheet))
+        {
+            canvas.Clear(new SKColor(0x14, 0x16, 0x1C));
+            for (var s = 0; s < styles.Length; s++)
+            {
+                for (var l = 0; l < levels.Length; l++)
+                {
+                    var dev = new Device
+                    {
+                        Id = $"g{l}", Name = "Dev",
+                        BatteryPct = levels[l].Pct,
+                        ChargingState = levels[l].Charge
+                    };
+                    var group = new TrayGroup { Name = "G", Layout = GroupLayout.Single, Style = styles[s] };
+                    var app = new AppearanceConfig { StateColors = { UseLevelRamp = true } };
+                    using var bmp = renderer.Render(group, [dev], app, cell);
+                    canvas.DrawBitmap(bmp, new SKRect(gap + l * (cell + gap), gap + s * (cell + gap), gap + l * (cell + gap) + cell, gap + s * (cell + gap) + cell));
+                }
+            }
+        }
+
+        // Walk up from the test bin folder to the repo root so the gallery lands
+        // somewhere easy to find: <repo>/artifacts/preview/styles-gallery.png
+        var dir = AppContext.BaseDirectory;
+        while (dir is not null && !Directory.Exists(Path.Combine(dir, "src")))
+            dir = Path.GetDirectoryName(dir);
+        dir = Path.Combine(dir ?? AppContext.BaseDirectory, "artifacts", "preview");
+        Directory.CreateDirectory(dir);
+        using var img = SKImage.FromBitmap(sheet);
+        using var data = img.Encode(SKEncodedImageFormat.Png, 100);
+        File.WriteAllBytes(Path.Combine(dir, "styles-gallery.png"), data.ToArray());
+        Assert.True(File.Exists(Path.Combine(dir, "styles-gallery.png")));
+    }
+
+    // ---------- ShowPercent wiring ----------
+
+    [Theory]
+    [InlineData(IconStyle.Numeric)]
+    [InlineData(IconStyle.Badge)]
+    [InlineData(IconStyle.BadgeOutline)]
+    [InlineData(IconStyle.SilhouetteNumeric)]
+    [InlineData(IconStyle.TaskbarMinimal)]
+    public void ShowPercentFalse_ChangesTextCentricStyles(IconStyle style)
+    {
+        var renderer = new IconRenderer();
+        var appearance = new AppearanceConfig();
+        var group = new TrayGroup { Name = "G", Layout = GroupLayout.Single, Style = style };
+
+        using var withText = renderer.Render(group, FourDevices, appearance, 32, showPercent: true);
+        using var withoutText = renderer.Render(group, FourDevices, appearance, 32, showPercent: false);
+
+        Assert.NotEqual(Encode(withText), Encode(withoutText));
+    }
+
+    [Theory]
+    [InlineData(IconStyle.SolidBar)]
+    [InlineData(IconStyle.Segmented)]
+    [InlineData(IconStyle.Vertical)]
+    [InlineData(IconStyle.Horizontal)]
+    [InlineData(IconStyle.Ring)]
+    [InlineData(IconStyle.Win11)]
+    public void ShowPercentFalse_LeavesNonTextStylesUnchanged(IconStyle style)
+    {
+        var renderer = new IconRenderer();
+        var appearance = new AppearanceConfig();
+        var group = new TrayGroup { Name = "G", Layout = GroupLayout.Single, Style = style };
+
+        using var withText = renderer.Render(group, FourDevices, appearance, 32, showPercent: true);
+        using var withoutText = renderer.Render(group, FourDevices, appearance, 32, showPercent: false);
+
+        Assert.Equal(Encode(withText), Encode(withoutText));
+    }
+
+    [Fact]
+    public void ShowPercentFalse_BadgeFallsBackToSilhouetteBar()
+    {
+        var renderer = new IconRenderer();
+        var appearance = new AppearanceConfig();
+        var badgeGroup = new TrayGroup { Name = "G", Layout = GroupLayout.Single, Style = IconStyle.Badge };
+        var barGroup = new TrayGroup { Name = "G", Layout = GroupLayout.Single, Style = IconStyle.SilhouetteBar };
+
+        using var badgeNoText = renderer.Render(badgeGroup, FourDevices, appearance, 32, showPercent: false);
+        using var bar = renderer.Render(barGroup, FourDevices, appearance, 32);
+
+        Assert.Equal(Encode(bar), Encode(badgeNoText));
+    }
+
+    private static byte[] Encode(SKBitmap bmp)
+    {
+        using var img = SKImage.FromBitmap(bmp);
+        return img.Encode(SKEncodedImageFormat.Png, 100).ToArray();
+    }
+
+    // ---------- Category override parsing ----------
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData("Auto", false)]
+    [InlineData(" nonsense!! ", false)]
+    [InlineData("Mouse", true, DeviceCategory.Mouse)]
+    [InlineData("earbud left", true, DeviceCategory.EarbudLeft)]
+    [InlineData("EarbudLeft", true, DeviceCategory.EarbudLeft)]
+    [InlineData("earbuds", true, DeviceCategory.EarbudLeft)]
+    [InlineData("game pad", true, DeviceCategory.Gamepad)]
+    [InlineData("controller", true, DeviceCategory.Gamepad)]
+    [InlineData("headphones", true, DeviceCategory.Headset)]
+    [InlineData("notebook", true, DeviceCategory.Laptop)]
+    [InlineData("charging case", true, DeviceCategory.Case)]
+    public void CategoryOverrideParsing_HandlesLenientInput(string? input, bool expected, DeviceCategory expectedCategory = DeviceCategory.Other)
+    {
+        Assert.Equal(expected, DeviceCategoryParsing.TryParse(input, out var cat));
+        if (expected) Assert.Equal(expectedCategory, cat);
+    }
 }
