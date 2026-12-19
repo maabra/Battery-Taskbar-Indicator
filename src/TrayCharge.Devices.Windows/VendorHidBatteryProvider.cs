@@ -52,6 +52,7 @@ public sealed class VendorHidBatteryProvider : IDeviceProvider
 
     private readonly DiagnosticsLog _log;
     private readonly Dictionary<string, CachedReading> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _seenKeys = new(StringComparer.OrdinalIgnoreCase);
 
     public string Name => "VendorHid";
     public bool IsSupported => true;
@@ -131,6 +132,14 @@ public sealed class VendorHidBatteryProvider : IDeviceProvider
                 }
             }
         }
+
+        // Fire the hotplug hint only when devices that were not present in a
+        // previous poll show up, so DeviceManager refreshes promptly on plug-in
+        // without re-firing (and re-polling) on every steady-state cycle.
+        var firstSnapshot = _seenKeys.Count == 0;
+        var appeared = servedKeys.Any(k => !_seenKeys.Contains(k));
+        foreach (var key in servedKeys) _seenKeys.Add(key);
+        if (!firstSnapshot && appeared) HotplugHint?.Invoke();
 
         return results;
     }
