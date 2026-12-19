@@ -10,7 +10,10 @@ public interface IDeviceProvider
 }
 
 /// <summary>
-/// Vendor-specific HID battery protocol contract.
+/// Vendor-specific HID battery protocol contract (roadmap stubs, milestone M6:
+/// Logitech HID++, DualSense, DualShock 4, Switch Pro, AirPods).
+/// The working registry for protocols that are implemented today (ATK/VXE receivers,
+/// Flydigi DInput pads) is <see cref="IVendorBatteryProtocol"/> in VendorHidProtocols.cs.
 /// SAFETY RULE: Implementations must ONLY perform read-only queries against
 /// allowlisted battery input/feature report IDs. Arbitrary write or firmware
 /// flash commands are strictly forbidden so dongles cannot be bricked.

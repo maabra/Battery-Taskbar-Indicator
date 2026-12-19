@@ -74,7 +74,7 @@ public sealed class AppController : IDisposable
         providers.Add(new TrayCharge.Devices.Windows.GamingInputProvider());
         providers.Add(new TrayCharge.Devices.Windows.BluetoothPnpBatteryProvider());
         providers.Add(new TrayCharge.Devices.Windows.BleGattBatteryProvider(log));
-        providers.Add(new TrayCharge.Devices.Windows.VxeRawHidBatteryProvider(log));
+        providers.Add(new TrayCharge.Devices.Windows.VendorHidBatteryProvider(log));
 #endif
         providers.Add(new LinuxSysfsProvider());
         providers.Add(new UPowerProvider());

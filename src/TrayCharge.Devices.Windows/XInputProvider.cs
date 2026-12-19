@@ -30,7 +30,8 @@ public sealed class XInputProvider : IDeviceProvider
         try
         {
             foreach (var pad in global::Windows.Gaming.Input.Gamepad.Gamepads)
-                slotNames.Add(pad.DisplayName ?? string.Empty);
+                // DisplayName is not in every Windows SDK projection; resolve it reflectively.
+                slotNames.Add(pad.GetType().GetProperty("DisplayName")?.GetValue(pad) as string ?? string.Empty);
         }
         catch
         {

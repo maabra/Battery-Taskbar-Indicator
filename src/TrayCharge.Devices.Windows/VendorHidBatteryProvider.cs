@@ -6,24 +6,27 @@ using Windows.Devices.Enumeration;
 namespace TrayCharge.Devices.Windows;
 
 /// <summary>
-/// Reads battery state from ATK / VXE 2.4 GHz receivers over raw HID (VID 0x373B).
-/// Windows exposes no battery for these dongles, so the vendor protocol is queried
-/// directly (see <see cref="VxeProtocol"/> for the reverse-engineered details and
-/// credits). Strictly read-only battery queries; report ID 0x08 is the only ID
-/// ever written, per the vendor-protocol safety rule.
+/// Reads battery state from vendor-protocol peripherals over raw HID: ATK/VXE 2.4 GHz
+/// receivers (VID 0x373B) and Flydigi pads in DirectInput mode (VID 0x04B4, PID 0x2412).
+/// Windows exposes no battery for these devices, so each protocol in <see cref="Protocols"/>
+/// is queried directly with strictly read-only battery requests (see the protocol files
+/// for the reverse-engineered details and credits).
 ///
-/// Two collection profiles are recognized by their HID capabilities:
-///   A: usage page 0xFF02, 17-byte in/out reports (e.g. PID_1085 "-1k dongle")
-///   B: usage page 0xFF05, 64-byte in/out reports  (e.g. PID_1216 NANO receiver)
+/// Adding a new brand = adding one IVendorBatteryProtocol entry in Core.Devices; this
+/// harness (enumeration, collection matching, overlapped I/O, per-PID dedup, cache +
+/// grace window) is shared by all of them.
 ///
-/// A sleeping mouse may not answer; the last good reading is then served from a
+/// A sleeping device may not answer; the last good reading is then served from a
 /// short-lived cache so the tray icon does not flicker, and the interface path is
 /// re-resolved every poll (paths are invalid after re-enumeration/resume).
 /// </summary>
-public sealed class VxeRawHidBatteryProvider : IDeviceProvider
+public sealed class VendorHidBatteryProvider : IDeviceProvider
 {
-    // ATK/VXE receiver vendor id; matched inside the HID interface path ("vid_373b").
-    private const string VidToken = "vid_373b";
+    private static readonly IReadOnlyList<IVendorBatteryProtocol> Protocols =
+    [
+        new VxeVendorProtocol(),
+        new FlydigiVendorProtocol(),
+    ];
 
     private const uint GenericRead = 0x80000000;
     private const uint GenericWrite = 0x40000000;
@@ -39,12 +42,12 @@ public sealed class VxeRawHidBatteryProvider : IDeviceProvider
     private readonly DiagnosticsLog _log;
     private readonly Dictionary<string, CachedReading> _cache = new(StringComparer.OrdinalIgnoreCase);
 
-    public string Name => "VxeRawHid";
+    public string Name => "VendorHid";
     public bool IsSupported => true;
 
     public event Action? HotplugHint;
 
-    public VxeRawHidBatteryProvider(DiagnosticsLog log) => _log = log;
+    public VendorHidBatteryProvider(DiagnosticsLog log) => _log = log;
 
     private sealed record CachedReading(Device Device, DateTimeOffset At);
 
@@ -69,45 +72,52 @@ public sealed class VxeRawHidBatteryProvider : IDeviceProvider
             return results;
         }
 
-        var servedPids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var servedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var info in infos)
         {
             ct.ThrowIfCancellationRequested();
             var path = info.Id;
-            if (!path.Contains(VidToken, StringComparison.OrdinalIgnoreCase)) continue;
+            var vid = ExtractToken(path, "vid_");
+            var pid = ExtractToken(path, "pid_");
+            if (vid is null || pid is null) continue;
 
-            var pid = ExtractPid(path);
-            if (pid is null) continue;
-            var pidKey = $"373b:{pid}";
-            if (servedPids.Contains(pidKey)) continue; // one device per receiver
+            foreach (var protocol in Protocols)
+            {
+                if (!vid.Equals(protocol.VidToken, StringComparison.OrdinalIgnoreCase)) continue;
+                if (protocol.Pids is { } pids && !pids.Contains(pid)) continue;
 
-            Device? device = null;
-            try
-            {
-                device = await Task.Run(() => ProbeCollection(path), ct).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception ex)
-            {
-                _log.Info(Name, $"Collection '{info.Name}' not usable: {ex.Message}");
-            }
+                var key = $"{vid}:{pid}";
+                if (servedKeys.Contains(key)) continue; // one device per receiver/pad
 
-            if (device is not null)
-            {
-                servedPids.Add(pidKey);
-                _cache[pidKey] = new CachedReading(device, now);
-                results.Add(device with { IsConnected = true, LastSeen = now });
-                continue;
-            }
+                Device? device = null;
+                try
+                {
+                    device = await Task.Run(() => ProbeCollection(path, protocol), ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex)
+                {
+                    _log.Info(Name, $"Collection '{info.Name}' not usable: {ex.Message}");
+                }
 
-            // No reply (mouse asleep / receiver busy): serve the cached reading
-            // within the grace window instead of hiding the device.
-            if (_cache.TryGetValue(pidKey, out var cached) && now - cached.At <= CacheGrace)
-            {
-                servedPids.Add(pidKey);
-                results.Add(cached.Device with { IsConnected = true, LastSeen = now });
+                if (device is not null)
+                {
+                    servedKeys.Add(key);
+                    _cache[key] = new CachedReading(device, now);
+                    results.Add(device with { IsConnected = true, LastSeen = now });
+                    break;
+                }
+
+                // No reply (device asleep / busy): serve the cached reading within the
+                // grace window instead of hiding the device; otherwise try the next
+                // HID collection of the same receiver.
+                if (_cache.TryGetValue(key, out var cached) && now - cached.At <= CacheGrace)
+                {
+                    servedKeys.Add(key);
+                    results.Add(cached.Device with { IsConnected = true, LastSeen = now });
+                    break;
+                }
             }
-            // Otherwise try the next HID collection of the same receiver.
         }
 
         return results;
@@ -118,17 +128,17 @@ public sealed class VxeRawHidBatteryProvider : IDeviceProvider
         lock (_cache) _cache.Clear();
     }
 
-    private static string? ExtractPid(string interfacePath)
+    private static string? ExtractToken(string interfacePath, string prefix)
     {
-        var idx = interfacePath.IndexOf("pid_", StringComparison.OrdinalIgnoreCase);
+        var idx = interfacePath.IndexOf(prefix, StringComparison.OrdinalIgnoreCase);
         if (idx < 0) return null;
-        var start = idx + 4;
+        var start = idx + prefix.Length;
         var end = start;
         while (end < interfacePath.Length && char.IsAsciiHexDigit(interfacePath[end])) end++;
-        return end > start ? interfacePath[start..end] : null;
+        return end == start + 4 ? interfacePath[start..end].ToLowerInvariant() : null;
     }
 
-    private Device? ProbeCollection(string interfacePath)
+    private Device? ProbeCollection(string interfacePath, IVendorBatteryProtocol protocol)
     {
         using var handle = CreateFile(
             interfacePath,
@@ -147,22 +157,38 @@ public sealed class VxeRawHidBatteryProvider : IDeviceProvider
         try
         {
             if (HidP_GetCaps(preparsed, out var caps) != 0) return null;
+            if (!protocol.MatchesCollection(caps.UsagePage, caps.InputReportByteLength, caps.OutputReportByteLength))
+                return null; // not this protocol's battery collection (mouse/keyboard/etc.)
 
-            if (caps.UsagePage == VxeProtocol.UsagePageA &&
-                caps.InputReportByteLength == VxeProtocol.ReportLengthA &&
-                caps.OutputReportByteLength == VxeProtocol.ReportLengthA)
+            var queries = protocol.BuildQueries(caps.UsagePage, caps.InputReportByteLength, caps.OutputReportByteLength);
+            for (var i = 0; i < queries.Count; i++)
             {
-                return TransactProtocolA(handle, interfacePath);
+                var response = Transact(handle, queries[i], Math.Max((int)caps.InputReportByteLength, 64));
+                if (response is null) continue;
+                var reading = protocol.Parse(i, caps.UsagePage, response);
+                if (reading is not { } vr || !vr.IsSane) continue;
+
+                var pid = ExtractToken(interfacePath, "pid_") ?? "0000";
+                var name = ReadProductString(handle) ?? protocol.FallbackName(pid);
+                var charging = vr.Charging && vr.Percent < 100
+                    ? ChargingState.Charging
+                    : vr.Charging
+                        ? ChargingState.Full
+                        : ChargingState.Discharging;
+                return new Device
+                {
+                    Id = DeviceFingerprint.Compute(DeviceFingerprint.GuessCategory(name), protocol.VidToken, pid, name),
+                    Name = name,
+                    Category = DeviceFingerprint.GuessCategory(name),
+                    BatteryPct = vr.Percent,
+                    ChargingState = charging,
+                    ConnectionType = vr.Connection,
+                    VoltageMv = vr.VoltageMv,
+                    Source = protocol.Name
+                };
             }
 
-            if (caps.UsagePage == VxeProtocol.UsagePageB &&
-                caps.InputReportByteLength == VxeProtocol.ReportLengthB &&
-                caps.OutputReportByteLength == VxeProtocol.ReportLengthB)
-            {
-                return TransactProtocolB(handle, interfacePath);
-            }
-
-            return null; // not a battery collection (mouse/keyboard/etc.)
+            return null;
         }
         finally
         {
@@ -170,57 +196,8 @@ public sealed class VxeRawHidBatteryProvider : IDeviceProvider
         }
     }
 
-    private Device? TransactProtocolA(SafeFileHandle handle, string interfacePath)
-    {
-        // Prefer the full report (0x04); fall back to the alternate command (0x17)
-        // used by some models when the primary one returns nothing plausible.
-        foreach (var cmd in new[] { VxeProtocol.CommandFullReport, VxeProtocol.CommandAlternate })
-        {
-            var response = Transact(handle, VxeProtocol.BuildRequestA(cmd), VxeProtocol.ReportLengthA);
-            if (response is null) continue;
-            var reading = VxeProtocol.ParseResponseA(response, cmd);
-            if (reading is not { IsSane: true }) continue;
-
-            var pid = ExtractPid(interfacePath) ?? "0000";
-            var name = ReadProductString(handle) ?? $"VXE Wireless Mouse ({pid.ToUpperInvariant()})";
-            return new Device
-            {
-                Id = DeviceFingerprint.Compute(DeviceCategory.Mouse, "373b", pid, name),
-                Name = name,
-                Category = DeviceFingerprint.GuessCategory(name),
-                BatteryPct = reading.Percent,
-                ChargingState = reading.Charging ? ChargingState.Charging : ChargingState.Discharging,
-                ConnectionType = ConnectionType.HidWireless24Ghz,
-                VoltageMv = reading.VoltageMv,
-                Source = Name
-            };
-        }
-        return null;
-    }
-
-    private Device? TransactProtocolB(SafeFileHandle handle, string interfacePath)
-    {
-        var response = Transact(handle, VxeProtocol.BuildRequestB(), VxeProtocol.ReportLengthB);
-        if (response is null) return null;
-        var percent = VxeProtocol.ParseResponseB(response);
-        if (percent is null) return null;
-
-        var pid = ExtractPid(interfacePath) ?? "0000";
-        var name = ReadProductString(handle) ?? $"VXE Wireless Mouse ({pid.ToUpperInvariant()})";
-        return new Device
-        {
-            Id = DeviceFingerprint.Compute(DeviceCategory.Mouse, "373b", pid, name),
-            Name = name,
-            Category = DeviceFingerprint.GuessCategory(name),
-            BatteryPct = percent.Value,
-            ChargingState = ChargingState.Unknown,
-            ConnectionType = ConnectionType.HidWireless24Ghz,
-            Source = Name
-        };
-    }
-
     /// <summary>
-    /// Overlapped write-then-read transaction with a timeout, so a sleeping mouse
+    /// Overlapped write-then-read transaction with a timeout, so a sleeping device
     /// that never replies cannot hang the poll loop. Returns the input report or null.
     /// </summary>
     private static byte[]? Transact(SafeFileHandle handle, byte[] request, int responseLength)
@@ -228,11 +205,11 @@ public sealed class VxeRawHidBatteryProvider : IDeviceProvider
         // Overlapped write (the handle was opened with FILE_FLAG_OVERLAPPED).
         using var writeEvent = new ManualResetEvent(false);
         var writeOv = default(NativeOverlapped);
-        writeOv.EventHandle = writeEvent.Handle.DangerousGetHandle();
+        writeOv.EventHandle = writeEvent.SafeWaitHandle.DangerousGetHandle();
         if (!WriteFile(handle, request, request.Length, out _, ref writeOv))
         {
             if (Marshal.GetLastWin32Error() != ErrorIoPending) return null;
-            if (!writeEvent.Wait(ReadTimeoutMs))
+            if (!writeEvent.WaitOne(ReadTimeoutMs))
             {
                 CancelIoEx(handle, ref writeOv);
                 return null;
@@ -243,11 +220,11 @@ public sealed class VxeRawHidBatteryProvider : IDeviceProvider
         var buffer = new byte[responseLength];
         using var readEvent = new ManualResetEvent(false);
         var readOv = default(NativeOverlapped);
-        readOv.EventHandle = readEvent.Handle.DangerousGetHandle();
+        readOv.EventHandle = readEvent.SafeWaitHandle.DangerousGetHandle();
         if (!ReadFile(handle, buffer, buffer.Length, out _, ref readOv))
         {
             if (Marshal.GetLastWin32Error() != ErrorIoPending) return null;
-            if (!readEvent.Wait(ReadTimeoutMs))
+            if (!readEvent.WaitOne(ReadTimeoutMs))
             {
                 CancelIoEx(handle, ref readOv);
                 return null;
