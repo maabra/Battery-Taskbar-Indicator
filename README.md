@@ -15,7 +15,7 @@ Choose the file for your computer from [TrayCharge Releases](https://github.com/
 | Mac with Apple silicon | [TrayCharge for Mac (Apple silicon)](https://github.com/maabra/Battery-Taskbar-Indicator/releases/latest/download/TrayCharge-osx-arm64.tar.gz) |
 | Intel Mac | [TrayCharge for Mac (Intel)](https://github.com/maabra/Battery-Taskbar-Indicator/releases/latest/download/TrayCharge-osx-x64.tar.gz) |
 
-The first preview downloads will appear on the Releases page when a version is published. All packages are framework-dependent and need the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) installed. macOS packages are not signed or notarized yet, so your Mac may ask you to confirm the first launch.
+The first preview downloads will appear on the Releases page when a version is published. All downloads are self-contained — no .NET runtime installation needed, just extract and run. macOS packages are not signed or notarized yet, so your Mac may ask you to confirm the first launch.
 
 ## Get started
 
@@ -185,6 +185,6 @@ A per-user installer script lives at `packaging/windows/TrayCharge.iss`.
 3. Result: `artifacts\installer\TrayCharge-Setup-<version>-win-x64.exe`
 
 Notes:
-- Installs to `%LOCALAPPDATA%\Programs\TrayCharge` without admin rights (override dialog offered); requires the .NET 10 Desktop Runtime and Windows 10 2004+ x64.
+- Installs to `%LOCALAPPDATA%\Programs\TrayCharge` without admin rights (override dialog offered); the installer ships framework-dependent, so it needs the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) and Windows 10 2004+ x64. (The plain ZIP download from the Releases page is self-contained and needs nothing installed.)
 - Optional desktop shortcut task; the app's own in-app setting handles launch-at-login.
 - Uninstall leaves user settings in `%APPDATA%\TrayCharge` on purpose; delete that folder manually for a full cleanup.
