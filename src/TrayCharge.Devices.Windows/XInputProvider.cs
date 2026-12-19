@@ -29,7 +29,7 @@ public sealed class XInputProvider : IDeviceProvider
         var slotNames = new List<string>();
         try
         {
-            foreach (var pad in Windows.Gaming.Input.Gamepad.Gamepads)
+            foreach (var pad in global::Windows.Gaming.Input.Gamepad.Gamepads)
                 slotNames.Add(pad.DisplayName ?? string.Empty);
         }
         catch

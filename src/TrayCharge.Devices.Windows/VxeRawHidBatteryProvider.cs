@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using TrayCharge.Core.Devices;
 using Windows.Devices.Enumeration;
 
@@ -52,11 +53,14 @@ public sealed class VxeRawHidBatteryProvider : IDeviceProvider
         var results = new List<Device>();
         var now = DateTimeOffset.UtcNow;
 
-        var infos = await DeviceInformation.FindAllAsync(
-                    "System.Devices.InterfaceClassGuid:=\"{4d1e55b2-f16f-11cf-8ece-00a0c91fbc5c}\"",
-                    DeviceInformationKind.DeviceInterface)
-            .AsTask(ct)
-            .ConfigureAwait(false);
+        List<DeviceInformation> infos;
+        try
+        {
+            var found = await DeviceInformation.FindAllAsync(
+                "System.Devices.InterfaceClassGuid:=\"{4d1e55b2-f16f-11cf-8ece-00a0c91fbc5c}\"")
+                .AsTask(ct)
+                .ConfigureAwait(false);
+            infos = found.ToList();
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
@@ -222,9 +226,9 @@ public sealed class VxeRawHidBatteryProvider : IDeviceProvider
     private static byte[]? Transact(SafeFileHandle handle, byte[] request, int responseLength)
     {
         // Overlapped write (the handle was opened with FILE_FLAG_OVERLAPPED).
-        using var writeEvent = new ManualResetEventSlim(false);
+        using var writeEvent = new ManualResetEvent(false);
         var writeOv = default(NativeOverlapped);
-        writeOv.EventHandle = writeEvent.Handle;
+        writeOv.EventHandle = writeEvent.Handle.DangerousGetHandle();
         if (!WriteFile(handle, request, request.Length, out _, ref writeOv))
         {
             if (Marshal.GetLastWin32Error() != ErrorIoPending) return null;
@@ -237,9 +241,9 @@ public sealed class VxeRawHidBatteryProvider : IDeviceProvider
 
         // Overlapped read with timeout.
         var buffer = new byte[responseLength];
-        using var readEvent = new ManualResetEventSlim(false);
+        using var readEvent = new ManualResetEvent(false);
         var readOv = default(NativeOverlapped);
-        readOv.EventHandle = readEvent.Handle;
+        readOv.EventHandle = readEvent.Handle.DangerousGetHandle();
         if (!ReadFile(handle, buffer, buffer.Length, out _, ref readOv))
         {
             if (Marshal.GetLastWin32Error() != ErrorIoPending) return null;
@@ -273,6 +277,17 @@ public sealed class VxeRawHidBatteryProvider : IDeviceProvider
         {
             pinned.Free();
         }
+    }
+
+    /// <summary>Win32 OVERLAPPED — required by the overlapped WriteFile/ReadFile P/Invokes.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeOverlapped
+    {
+        public IntPtr Internal;
+        public IntPtr InternalHigh;
+        public IntPtr Offset;
+        public IntPtr OffsetHigh;
+        public IntPtr EventHandle;
     }
 
     [StructLayout(LayoutKind.Sequential)]

@@ -1,0 +1,5 @@
+public readonly record struct Foo(int Percent);
+public static class P { public static void Main() {
+  Foo? f = new(5);
+  System.Console.WriteLine("compiled");
+}}
