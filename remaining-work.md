@@ -1,56 +1,65 @@
 # Remaining TrayCharge Work
 
-This document tracks open requirements from `task.md` and the README. Items already implemented but awaiting verification on their target operating system are listed separately from missing features. Items omitted from this list are implemented and covered by the current project plan.
+Collected from the open items in `task.md` and the README, then reconciled against the current source. This is the live list of work still open after the current implementation pass.
 
 ## Open implementation work
 
 ### Linux
 
-- [ ] Implement direct UPower D-Bus integration. The current provider reads `upower --dump` when the command is installed.
+- [ ] Implement direct UPower D-Bus integration. The current optional provider runs `upower --dump` when the utility is installed.
 - [ ] Implement the BlueZ D-Bus `org.bluez.Battery1` provider for BLE battery data.
-- [ ] Package and document the optional non-root udev rules for supported vendor HID access.
-- [ ] Add tray icon recovery after Linux panel restarts.
-- [ ] Add compositor-aware panel/window materials and document supported compositor behavior.
+- [ ] Re-register tray icons after Linux panel restarts.
+- [ ] Add compositor-specific alpha/blur support and document Wayland, KDE/KWin, Hyprland, and X11 behavior.
+- [ ] Add Linux fullscreen/maximized/battery-saver context detection and flyout opacity rules.
+- [ ] Validate sysfs, UPower, udev access, tray behavior, and startup entries on a Linux desktop.
+
+The udev rules file and installation instructions are already present in `packaging/linux/99-traycharge.rules` and the README. Distribution-specific package integration remains part of release packaging.
 
 ### macOS
 
-- [ ] Add CoreBluetooth battery discovery and GameController battery reporting.
-- [ ] Add native NSVisualEffectView materials for the flyout and settings window.
+- [ ] Add CoreBluetooth battery discovery and GameController reporting.
+- [ ] Add native NSVisualEffectView materials for the settings and flyout windows.
+- [ ] Add macOS context detection and flyout appearance rules.
+- [ ] Validate the existing `ioreg`/`pmset` provider and LaunchAgent on a macOS host.
 
-### Cross-platform devices
+### Cross-platform device support
 
-- [ ] Implement and validate read-only vendor battery protocols: Logitech HID++, DualSense, DualShock 4, Nintendo controllers, and AirPods.
-- [ ] Add UPS/NUT battery discovery if it remains in product scope.
+- [ ] Implement read-only vendor battery protocols for Logitech HID++, DualSense, DualShock 4, Nintendo controllers, and AirPods.
+- [ ] Add safe raw HID diagnostics to the General & Diagnostics UI when supported providers can expose them.
+- [ ] Decide whether optional UPS/NUT support is in the first public release.
 
-### Appearance and interaction
+### Windows verification
 
-- [ ] Add controls for numeric icon font family, weight, size, and outline.
-- [ ] Complete context-driven icon and flyout appearance rules for host battery saver and maximized/fullscreen contexts across supported operating systems.
-- [ ] Validate the Windows, Linux, and macOS material fallbacks on their native desktops.
+- [ ] Verify `TaskbarCreated` recovery on a Windows desktop without disrupting the development shell.
+- [ ] Verify Mica/acrylic/blur fallbacks and fullscreen/maximized/battery-saver rules on native Windows.
+- [ ] Verify four-device tray legibility at 100%, 125%, 150%, and 200% display scaling.
+- [ ] Verify wireless refresh after sleep/wake.
 
 ### Release engineering
 
-- [ ] Create and verify release executables/installers for Windows, Linux, and macOS, as requested by the user for the near-finish stage.
-- [ ] Add Linux/macOS packaging formats and installation/removal documentation.
+- [x] Created self-contained preview packages for Windows x64, Linux x64, macOS Apple silicon, and Intel Mac.
+- [x] Added a GitHub Actions workflow that builds each OS package and attaches them to a preview release when a `v*` tag is published.
+- [ ] Run each package on its native OS and verify tray integration, startup, and hardware battery discovery.
+- [ ] Add signed installers and code signing/notarization for Windows and macOS; current downloads are portable archives.
+- [ ] Verify first public release assets on GitHub after publishing the first version tag.
 
-## Implemented, awaiting target-platform verification
+## Completed in this pass
 
-- [ ] Linux sysfs and optional UPower command-line providers on a Linux host.
-- [ ] macOS `ioreg`/`pmset` provider on a macOS host.
-- [ ] Windows Explorer `TaskbarCreated` recovery without restarting Explorer during development.
-- [ ] Linux/macOS startup entries at login.
-- [ ] Tray behavior at 100%, 125%, 150%, and 200% Windows DPI, plus Linux/macOS tray size variants.
-- [ ] Sleep/wake device refresh on each operating system.
-- [ ] Fullscreen and maximized-window behavior on a Windows desktop.
+- [x] Added the separate remaining-work inventory and reconciled stale `task.md` statuses.
+- [x] Added numeric icon font family, weight, size, outline, and pixel-snap settings and renderer support.
+- [x] Added UI for battery-state colors, state opacity, quiet-hour times, battery-health history, and full configuration import/export.
+- [x] Made the Windows battery-saver polling preference control the actual adaptive-polling behavior.
+- [x] Added SVG rasterization with input limits and blocking scripts/external references, plus fallback/safety tests.
+- [x] Added full-config round-trip and future-schema rejection tests.
+- [x] Published self-contained Windows, Linux, and both macOS architecture builds locally; checked executable formats and package contents.
+- [x] Added a tagged GitHub Actions release pipeline and portable package instructions for each OS.
+- [x] Added a README image generated by the app's icon renderer.
+- [x] Ran the full automated test suite: 26 passed, 0 failed.
+- [x] Built the Release solution with no warnings or errors.
 
-## Product-scope decisions
+## Platform verification still required
 
-- [ ] Decide whether to retain or remove the abandoned Tauri evaluation checklist; Avalonia/.NET is the selected stack.
-- [ ] Confirm whether protocol-specific providers beyond OS-reported battery data are required for the first public release.
-- [ ] Confirm whether UPS/NUT support is in scope.
-
-## Verification
-
-- [ ] Run the complete automated test suite and resolve failures.
-- [ ] Build and publish each target runtime once release packaging is introduced.
-- [ ] Perform native desktop verification on Windows, Linux, and macOS.
+- [ ] Linux sysfs and UPower command-line providers on Linux hardware.
+- [ ] macOS `ioreg`/`pmset` provider on macOS hardware.
+- [ ] Linux/macOS startup entries and tray integrations on native desktops.
+- [ ] Native Windows shell restart, sleep/wake, and DPI behavior.

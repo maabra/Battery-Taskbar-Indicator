@@ -7,7 +7,7 @@
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <ApplicationManifest Condition="$([MSBuild]::IsOSPlatform('Windows'))">app.manifest</ApplicationManifest>
   </PropertyGroup>
-  <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('Windows'))">
+  <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('Windows')) and '$(TargetFramework)' == 'net10.0-windows10.0.19041.0'">
     <DefineConstants>$(DefineConstants);WINDOWS</DefineConstants>
   </PropertyGroup>
 
@@ -27,7 +27,7 @@
     <ProjectReference Include="..\TrayCharge.Core.Tray\TrayCharge.Core.Tray.csproj" />
   </ItemGroup>
 
-  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Windows'))">
+  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Windows')) and '$(TargetFramework)' == 'net10.0-windows10.0.19041.0'">
     <ProjectReference Include="..\TrayCharge.Devices.Windows\TrayCharge.Devices.Windows.csproj" />
   </ItemGroup>
 </Project>

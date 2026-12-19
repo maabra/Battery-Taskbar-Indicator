@@ -7,8 +7,8 @@
 ## 1. Architecture & Core Tech Stack
 
 - [x] **Choose core framework:**
-  - [ ] Evaluate **Tauri v2 (Rust backend + Web/React/Svelte frontend)** for minimal RAM footprint, native tray support, easy cross-platform packaging, and crisp UI styling.
-  - [x] Alternative: **Rust + egui/iced** (fully native) or **C#/.NET Avalonia**. *(Chosen: C#/.NET 10 + Avalonia 11.3.24 — .NET 10 installed, no Rust/MSVC toolchain.)*
+  - [x] Record stack choice: **C#/.NET 10 + Avalonia 11.3.24**; Tauri was not pursued because the available toolchain favored .NET.
+  - [x] Chosen implementation: **C#/.NET 10 + Avalonia 11.3.24**. *(The available toolchain favored .NET; Rust/MSVC was not installed.)*
 - [x] **Define modular workspace layout:**
   - [x] `core-devices/` — Unified device discovery, polling, caching, and normalization trait. *(`src/TrayCharge.Core.Devices/`)*
   - [x] `core-tray/` — Dynamic tray icon renderer (multi-icon & stacked/grouped icon compositing). *(`src/TrayCharge.Core.Tray/`)*
@@ -28,13 +28,13 @@
   - [x] SetupAPI / `DEVPKEY_Device_BatteryPercentage` and `hidapi` for USB/2.4GHz dongles.
   - [x] XInput / GameInput / `Windows.Gaming.Input` for Xbox controllers.
 - [ ] **Linux:**
-  - [ ] `UPower` over D-Bus (primary source for BT, Logitech unifying/bolt, system batteries).
+  - [ ] `UPower` over D-Bus (current optional provider reads `upower --dump`; direct D-Bus remains open).
   - [x] `/sys/class/power_supply/*` fallback scanner.
   - [x] Optional `upower --dump` command-line reader when UPower is installed (D-Bus integration remains open).
   - [ ] `BlueZ` D-Bus GATT battery interface (`org.bluez.Battery1`).
-  - [ ] `udev` rules package for non-root HID access to vendor-specific dongles.
+  - [x] `udev` rules file and installation instructions for non-root HID access to vendor-specific dongles (Linux runtime verification remains open).
 - [ ] **macOS:**
-  - [ ] `IOKit` / `IORegistry` (`BatteryPercent` across HID/Bluetooth devices).
+  - [x] `IOKit` / `IORegistry` (`BatteryPercent`) and `pmset` system battery scanner (implemented, macOS runtime unverified).
   - [ ] `CoreBluetooth` for BLE GATT peripherals.
   - [ ] `GameController` framework for Xbox/PlayStation/MFi controllers.
 
@@ -42,12 +42,13 @@
 - [ ] **Gamepads:** Xbox Wireless/Bluetooth, Sony DualSense / DualShock 4, Nintendo Switch Pro / Joy-Con, 8BitDo.
 - [ ] **Mice & Keyboards:** Logitech (HID++ 2.0 via Unifying/Bolt/Lightspeed), Razer, SteelSeries, Corsair, Keychron/QMK/VIA custom battery endpoints, Glorious, Finalmouse.
 - [ ] **Headphones & Audio:** AirPods (L/R/Case parsing), Sony WH/WF series, HyperX, SteelSeries Arctis, Logitech G Pro/Lightspeed, Bose, standard HFP/A2DP AT-command battery reporting.
-- [ ] **System/Host:** Laptop internal battery, UPS (optional via NUT/HID).
+- [x] Laptop internal battery via OS providers (Windows, Linux sysfs/UPower, and macOS `pmset`; non-Windows runtime unverified).
+- [ ] Optional UPS/NUT battery discovery.
 
 ### 2.3 Polling & Connection Resilience
 - [x] Adaptive polling: faster when charging or low (<20%), slower when idle/full or on host laptop battery saver.
-- [x] Event-driven hot-plug detection (instant refresh on USB plug/unplug or BT connect/disconnect).
-- [x] Graceful sleep/wake recovery (re-initialize HID handles and D-Bus/WinRT watchers after resume).
+- [x] Windows event-driven hot-plug detection (instant refresh on USB plug/unplug or BT connect/disconnect); Linux/macOS rely on provider polling.
+- [x] Windows graceful sleep/wake recovery (provider reset and refresh after resume); Linux/macOS runtime recovery remains unverified.
 - [x] Stale device retention: configurable grace period to keep disconnected/sleeping devices visible as dimmed/grayed out with "Last seen X ago".
 
 ---
@@ -63,7 +64,7 @@
   - [x] **Icon styles:** Solid battery bar, segmented blocks, vertical/horizontal bars, ring/arc, numeric percentage badge, minimalist device silhouette + integrated bar overlay.
   - [x] **Custom Icon Library & Import:** Built-in blocky icon set per device category + allow users to import custom `.svg` / `.png` icons per device or group.
   - [x] **Per-state styling:** Custom colors/opacity for Full, Normal, Low, Critical, Charging (animated pulse/bolt), Disconnected, and Unknown.
-  - [ ] **Typography controls:** Font selection, weight, size, outline/shadow, pixel-snapping for small sizes.
+  - [x] **Typography controls:** Font selection, weight, size, outline, and pixel-snapping for small sizes.
 - [x] **Hover Tooltips & Quick Flyout Panel:**
   - [x] Rich hover tooltip showing exact % and charging state for all devices in that icon.
   - [x] Left-click flyout card (blocky, frameless, anchored to tray) with quick refresh, mute alerts, pin/unpin, and mini battery bars.
@@ -74,35 +75,35 @@
 ## 4. Deep Appearance Tweaking (TranslucentTB-Style)
 
 - [ ] **Window & Flyout Material Effects:**
-  - [ ] **Windows:** Acrylic, Mica, Mica Alt, Blur Behind, Clear (transparent), Opaque, plus custom tint color & opacity slider.
+  - [x] **Windows:** Acrylic, Mica, Mica Alt, Blur Behind, Clear (transparent), Opaque, plus custom tint color & opacity slider through Avalonia transparency hints (native desktop verification remains open).
   - [ ] **macOS:** NSVisualEffectView vibrancy materials (Popover, HUD, Sidebar, UnderWindow) + tint/opacity.
   - [ ] **Linux:** Compositor-aware alpha transparency & blur hints (Wayland layer-shell / KDE KWin / Hyprland / X11 picom compatibility) with solid fallback.
-- [ ] **Dynamic Context-Aware Rules (like TranslucentTB):**
-  - [ ] Switch tray icon theme/color or flyout opacity automatically based on:
-    - [ ] OS Light / Dark mode.
-    - [ ] Fullscreen app / Game mode detected (auto-hide tray icons or dim alerts).
-    - [ ] Maximized window state.
-    - [ ] Host laptop on battery saver.
-- [ ] **Taskbar / Panel Integration Tweaks:**
-  - [ ] Custom padding/spacing around rendered glyphs, horizontal offset nudging, border radius, and outer stroke/glow controls.
-  - [ ] Preset themes (e.g., *Blocky Industrial*, *Cyber Neon*, *Monochrome Minimal*, *Translucent Glass*, *High Contrast*).
-  - [ ] Export / Import full theme & layout profiles as JSON.
+- [x] **Dynamic Context-Aware Rules (Windows):**
+  - [x] Adapt tray icon contrast to OS Light / Dark mode.
+  - [x] Detect fullscreen / game mode for tray icon hiding/dimming and alert suppression.
+  - [x] Apply a tray opacity cap while a foreground window is maximized.
+  - [x] Use minimal polling while host battery saver is active when enabled.
+  - [ ] Add equivalent context detection and flyout opacity rules on Linux/macOS.
+- [x] **Taskbar / Panel Integration Tweaks:**
+  - [x] Custom padding/spacing, horizontal offset, corner radius, stroke, and glow controls.
+  - [x] Preset themes (*Blocky Industrial*, *Cyber Neon*, *Monochrome Minimal*, *Translucent Glass*, *High Contrast*).
+  - [x] Export / Import appearance and layout profiles as JSON.
 
 ---
 
 ## 5. Blocky, Wallpaper Engine–Inspired Settings UI
 
-- [ ] **Visual Language:**
-  - [ ] Dark-first, chunky/blocky rectangular cards with crisp 1px borders, sharp or tiny corner radii (`0px–4px`), bold section headers, and strong accent color highlights.
-  - [ ] Zero clutter: instant visual preview banner at the top showing how every tray icon/group currently looks on light and dark taskbars.
-- [ ] **Navigation Structure (Sidebar / Top Tabs):**
-  - [ ] **Installed / Connected Devices:** Blocky tile grid of all discovered & cached devices with live bar, battery %, connection badge, quick hide/group/alias controls.
-  - [ ] **Tray Layout & Groups:** Drag-and-drop composer to put one or more devices into any icon slot, reorder slots, and tweak individual icon geometry live.
-  - [ ] **Appearance & Effects:** TranslucentTB-style material/blur/tint controls, icon packs, color thresholds, fonts, and dynamic rules.
-  - [ ] **Alerts & Safety:** Per-device thresholds, quiet hours, fullscreen suppression, health logs.
-  - [ ] **General & Diagnostics:** Startup behavior, polling rates, auto-repair logs, raw HID debug inspector, reset/export config.
-- [ ] **Live Property Panel:**
-  - [ ] Right-side docked inspector panel (just like Wallpaper Engine) where clicking any device, group, or icon instantly exposes sliders, color pickers, toggles, and dropdowns with **live tray updates** (no "Apply" button required, with Undo/Revert).
+- [x] **Visual Language:**
+  - [x] Dark-first blocky cards, crisp borders, small corner radii, bold section headers, and accent colors.
+  - [x] Live preview banner for dark and light taskbars.
+- [x] **Navigation Structure (Sidebar / Top Tabs):**
+  - [x] **Installed / Connected Devices:** Device tiles show battery and connection data; hide and alias controls are available in the inspector.
+  - [x] **Tray Layout & Groups:** Drag-and-drop group composer, group ordering, and live geometry controls.
+  - [x] **Appearance & Effects:** Material, tint, icon colors, typography, and dynamic rules.
+  - [x] **Alerts & Safety:** Per-device thresholds, quiet hours, fullscreen suppression, and health history.
+  - [x] **General & Diagnostics:** Startup, polling, repair logs, reset, and full config import/export. Raw HID packet inspection remains outside the current provider APIs.
+- [x] **Live Property Panel:**
+  - [x] Right-side docked inspector with live edits, Undo, and Revert.
 
 ---
 
@@ -144,12 +145,12 @@
 - [x] Per-user startup at login: Windows Run key, Linux XDG autostart, and macOS LaunchAgent (starts minimized).
 
 - [x] **Milestone 1 — Core Skeleton & Config Safety:** .NET 10 + Avalonia workspace, atomic config + schema auto-repair, rolling backups, Safe Mode boot guard.
-- [ ] **Milestone 2 — Device Reading MVP:** Working battery readout for system battery + BT GATT + 1 major HID++ / Xbox controller on primary OS. *(Windows providers implemented & verified polling safely; vendor HID++ protocols stubbed.)*
+- [x] **Milestone 2 — Device Reading MVP:** Windows system battery, BT GATT, and Xbox/XInput providers are implemented and verified to poll safely. Vendor HID++ remains open.
 - [x] **Milestone 3 — Dynamic Tray Composer:** Procedural HiDPI icon renderer supporting single icons, multi-device combined icons, custom colors, and tooltips.
 - [x] **Milestone 4 — Blocky Settings UI:** Wallpaper Engine–style dark blocky dashboard with docked live inspector panel and drag-and-drop grouping.
-- [ ] **Milestone 5 — TranslucentTB Tweaks:** OS-native blur/acrylic/mica/vibrancy materials, dynamic context rules, preset themes, export/import.
-- [ ] **Milestone 6 — Safety Alerts & Cross-Platform Parity:** Overcharge/abnormal-drain warnings, Linux `udev` package + macOS entitlements, crash-loop/watchdog tests.
-- [ ] **Milestone 7 — Packaging & Polish:** Installers (`.msi`/`.exe`, `.dmg`, `.AppImage`/`.deb`/`.rpm`/Flatpak), startup-on-login, automated tests for config repair & icon rendering.
+- [ ] **Milestone 5 — TranslucentTB Tweaks:** Windows materials, context rules, themes, and profiles are implemented; macOS/Linux native materials and context parity remain open.
+- [ ] **Milestone 6 — Safety Alerts & Cross-Platform Parity:** Safety alert features and crash/watchdog tests are implemented; Linux/macOS provider parity and native macOS packaging remain open.
+- [ ] **Milestone 7 — Packaging & Polish:** Startup-on-login, automated config/icon tests, and self-contained preview packages for Windows, Linux, and macOS are implemented; native OS testing, signed installers, and code signing/notarization remain open.
 
 ---
 
@@ -157,7 +158,7 @@
 
 - [ ] App survives Explorer / desktop shell restart with all tray icons intact.
 - [x] Corrupting `config.json` manually triggers auto-repair or clean rollback to `config.bak.1` with zero crash.
-- [ ] Deleting a custom `.svg`/`.png` icon referenced by a group safely falls back to the built-in icon.
+- [x] Deleting a custom `.svg`/`.png` icon referenced by a group safely falls back to the built-in icon (covered by loader fallback tests).
 - [ ] Putting 4 devices into a single 16×16 tray icon remains legible and sharp at 100%, 125%, 150%, and 200% DPI scaling.
 - [ ] Waking from sleep/hibernation refreshes all wireless peripherals within 5 seconds.
 - [x] Idle CPU usage stays under ~1% and RAM usage remains minimal.

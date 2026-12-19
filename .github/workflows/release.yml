@@ -1,0 +1,119 @@
+name: Build and release TrayCharge
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Automated tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet test tests/TrayCharge.Tests/TrayCharge.Tests.csproj -c Release
+
+  package:
+    name: Package ${{ matrix.rid }}
+    needs: tests
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            rid: win-x64
+            format: zip
+          - os: ubuntu-latest
+            rid: linux-x64
+            format: tar.gz
+          - os: macos-latest
+            rid: osx-arm64
+            format: app-tar.gz
+          - os: macos-latest
+            rid: osx-x64
+            format: app-tar.gz
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Publish self-contained app
+        run: dotnet publish src/TrayCharge.App/TrayCharge.App.csproj -c Release -r ${{ matrix.rid }} --self-contained true -o publish
+      - name: Create Windows download
+        if: matrix.format == 'zip' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          @'
+          TrayCharge for Windows
+
+          Extract this folder, then double-click TrayCharge.App.exe.
+          TrayCharge keeps your settings in your Windows user profile.
+          '@ | Set-Content -Encoding utf8 publish/START-HERE.txt
+          Compress-Archive -Path publish/* -DestinationPath TrayCharge-${{ matrix.rid }}.zip
+      - name: Create Linux download
+        if: matrix.format == 'tar.gz'
+        shell: bash
+        run: |
+          cat > publish/START-HERE.txt <<'EOF'
+          TrayCharge for Linux
+
+          Extract this archive, then run ./TrayCharge.App from a desktop session
+          with system tray support. Settings are stored in your user profile.
+          EOF
+          tar -czf TrayCharge-${{ matrix.rid }}.tar.gz -C publish .
+      - name: Create macOS app bundle archive
+        if: matrix.format == 'app-tar.gz'
+        shell: bash
+        run: |
+          bundle="$RUNNER_TEMP/TrayCharge.app"
+          mkdir -p "$bundle/Contents/MacOS"
+          cp -R publish/. "$bundle/Contents/MacOS/"
+          cat > "$bundle/Contents/Info.plist" <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>CFBundleName</key><string>TrayCharge</string>
+            <key>CFBundleDisplayName</key><string>TrayCharge</string>
+            <key>CFBundleIdentifier</key><string>com.traycharge.app</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleExecutable</key><string>TrayCharge.App</string>
+            <key>CFBundleVersion</key><string>1</string>
+            <key>LSUIElement</key><true/>
+          </dict></plist>
+          EOF
+          printf 'TrayCharge for macOS\n\nMove TrayCharge.app to Applications and open it. This preview is not signed or notarized, so macOS may ask you to confirm the first launch.\n' > "$bundle/Contents/MacOS/START-HERE.txt"
+          tar -czf "TrayCharge-${{ matrix.rid }}.tar.gz" -C "$RUNNER_TEMP" TrayCharge.app
+      - uses: actions/upload-artifact@v6
+        with:
+          name: TrayCharge-${{ matrix.rid }}
+          path: TrayCharge-${{ matrix.rid }}.*
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: Publish downloadable release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: release-assets
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v3
+        with:
+          name: TrayCharge ${{ github.ref_name }} (Preview)
+          make_latest: true
+          prerelease: false
+          generate_release_notes: true
+          files: release-assets/*

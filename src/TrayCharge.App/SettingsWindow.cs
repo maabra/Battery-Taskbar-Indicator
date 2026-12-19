@@ -898,7 +898,7 @@ public sealed class SettingsWindow : Window
             if (File.Exists(healthPath))
                 healthText = string.Join(Environment.NewLine, File.ReadLines(healthPath).TakeLast(100));
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             healthText = "Battery health history is temporarily unavailable.";
         }
