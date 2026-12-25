@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace TrayCharge.Core.Config;
 
@@ -25,8 +26,16 @@ public static class ProfileIO
 
     public static List<string> Import(string filePath, AppConfig target, Func<string, bool>? fileExists = null, Func<string, bool>? fontExists = null)
     {
-        var json = File.ReadAllText(filePath);
-        var profile = JsonSerializer.Deserialize<TrayProfile>(json, ConfigStore.JsonOptions)
+        var file = new FileInfo(filePath);
+        if (!file.Exists) throw new FileNotFoundException("Profile file was not found.", filePath);
+        if (file.Length > FullConfigIO.MaxImportBytes) throw new InvalidDataException("Profile file exceeds the 5 MB import limit.");
+
+        var root = JsonNode.Parse(File.ReadAllText(filePath)) as JsonObject
+            ?? throw new InvalidDataException("Profile root must be a JSON object.");
+        if (!root.ContainsKey("appearance") && !root.ContainsKey("groups"))
+            throw new InvalidDataException("This file is not a TrayCharge profile.");
+        ConfigMigrator.Migrate(root);
+        var profile = root.Deserialize<TrayProfile>(ConfigStore.JsonOptions)
             ?? throw new InvalidDataException("Invalid profile JSON.");
 
         target.Appearance = profile.Appearance ?? new();

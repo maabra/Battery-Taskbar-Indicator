@@ -107,4 +107,32 @@ public static class SafeModePolicy
 
         return copy;
     }
+
+    /// <summary>
+    /// Undoes <see cref="Apply"/> for persistence: every value that still holds the safe-mode
+    /// override goes back to what the user had configured, so a crash loop never overwrites
+    /// their icons, material or polling interval. Values edited during safe mode are kept.
+    /// </summary>
+    public static AppConfig Restore(AppConfig current, AppConfig original)
+    {
+        var overridden = Apply(original);
+        var copy = ConfigStore.Clone(current);
+
+        if (copy.Appearance.Material == overridden.Appearance.Material)
+            copy.Appearance.Material = original.Appearance.Material;
+        if (copy.Appearance.AnimateCharging == overridden.Appearance.AnimateCharging)
+            copy.Appearance.AnimateCharging = original.Appearance.AnimateCharging;
+        if (copy.Appearance.GlowStrength.Equals(overridden.Appearance.GlowStrength))
+            copy.Appearance.GlowStrength = original.Appearance.GlowStrength;
+        if (copy.General.BasePollMs == overridden.General.BasePollMs)
+            copy.General.BasePollMs = original.General.BasePollMs;
+
+        foreach (var (id, ds) in copy.Devices)
+            if (ds.CustomIconPath is null && original.Devices.TryGetValue(id, out var o))
+                ds.CustomIconPath = o.CustomIconPath;
+        foreach (var g in copy.Groups)
+            g.CustomIconPath ??= original.Groups.FirstOrDefault(o => o.Id == g.Id)?.CustomIconPath;
+
+        return copy;
+    }
 }

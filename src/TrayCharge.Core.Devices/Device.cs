@@ -48,6 +48,12 @@ public sealed record Device
     public int? Rssi { get; init; }
     public int? VoltageMv { get; init; }
     public bool IsConnected { get; init; } = true;
+
+    /// <summary>True when the source only reports a few steps (XInput's empty/low/medium/full), so jumps are normal.</summary>
+    public bool IsCoarseLevel { get; init; }
+
+    /// <summary>Time to empty (or to full while charging) as reported by the operating system, when it reports one.</summary>
+    public TimeSpan? TimeRemaining { get; init; }
     public string Source { get; init; } = "unknown";
 
     public string DisplayName => string.IsNullOrWhiteSpace(CustomAlias) ? Name : CustomAlias;

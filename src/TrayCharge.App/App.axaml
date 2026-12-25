@@ -3,7 +3,12 @@
              x:Class="TrayCharge.App.App"
              RequestedThemeVariant="Dark">
   <Application.Styles>
-    <FluentTheme />
+    <FluentTheme>
+      <FluentTheme.Palettes>
+        <ColorPaletteResources x:Key="Dark" Accent="#3DA5FF" />
+      </FluentTheme.Palettes>
+    </FluentTheme>
+    <StyleInclude Source="avares://Avalonia.Controls.ColorPicker/Themes/Fluent/Fluent.xaml" />
 
     <!-- Blocky Wallpaper Engine-inspired styling -->
     <Style Selector="Border.card">
@@ -16,7 +21,7 @@
 
     <Style Selector="Border.card-selected">
       <Setter Property="Background" Value="#E61E2633"/>
-      <Setter Property="BorderBrush" Value="#3A4150"/>
+      <Setter Property="BorderBrush" Value="#3DA5FF"/>
       <Setter Property="BorderThickness" Value="1"/>
       <Setter Property="CornerRadius" Value="2"/>
       <Setter Property="Padding" Value="10"/>
@@ -42,6 +47,58 @@
       <Setter Property="BorderBrush" Value="#3A4150"/>
     </Style>
 
+    <Style Selector="Button.blocky:disabled /template/ ContentPresenter">
+      <Setter Property="Background" Value="#1A1D24"/>
+      <Setter Property="BorderBrush" Value="#262B36"/>
+      <Setter Property="Foreground" Value="#6B7280"/>
+    </Style>
+    <Style Selector="Button.blocky.chosen">
+      <Setter Property="BorderBrush" Value="#3DA5FF"/>
+      <Setter Property="Background" Value="#1E2F45"/>
+    </Style>
+
+    <!-- Selectable cards that work with the keyboard like any button -->
+    <Style Selector="Button.tile">
+      <Setter Property="CornerRadius" Value="2"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="BorderBrush" Value="#2A2F3A"/>
+      <Setter Property="Background" Value="#CC1A1D24"/>
+      <Setter Property="Padding" Value="12,10"/>
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+    </Style>
+    <Style Selector="Button.tile:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#222733"/>
+      <Setter Property="BorderBrush" Value="#3A4150"/>
+    </Style>
+    <Style Selector="Button.tile.selected /template/ ContentPresenter">
+      <Setter Property="Background" Value="#1E2633"/>
+      <Setter Property="BorderBrush" Value="#3DA5FF"/>
+    </Style>
+
+    <Style Selector="Button.ghost, Button.plain">
+      <Setter Property="CornerRadius" Value="2"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Padding" Value="8,4"/>
+      <Setter Property="Foreground" Value="#9CA3AF"/>
+    </Style>
+    <Style Selector="Button.plain">
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="HorizontalContentAlignment" Value="Left"/>
+      <Setter Property="Foreground" Value="#E5E7EB"/>
+    </Style>
+    <Style Selector="Button.ghost.on">
+      <Setter Property="Foreground" Value="#3DA5FF"/>
+    </Style>
+
+    <Style Selector="Border.chip">
+      <Setter Property="Background" Value="#222630"/>
+      <Setter Property="BorderBrush" Value="#3A4150"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="2"/>
+      <Setter Property="Padding" Value="8,5"/>
+    </Style>
+
     <Style Selector="Button.accent">
       <Setter Property="CornerRadius" Value="2"/>
       <Setter Property="Background" Value="#3DA5FF"/>
@@ -49,6 +106,11 @@
       <Setter Property="FontWeight" Value="SemiBold"/>
       <Setter Property="Padding" Value="12,5"/>
       <Setter Property="FontSize" Value="12"/>
+    </Style>
+
+    <Style Selector="Button.accent:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#66B8FF"/>
+      <Setter Property="Foreground" Value="#0A0D12"/>
     </Style>
 
     <Style Selector="Button.nav-tab">

@@ -1,7 +1,7 @@
 namespace TrayCharge.Core.Devices;
 
 /// <summary>
-/// Linux /sys/class/power_supply/* battery scanner (implemented, untested on Linux).
+/// Linux /sys/class/power_supply/* battery scanner.
 /// Reads capacity or charge/energy ratios, plus status, type, scope, model_name, manufacturer, and serial_number.
 /// </summary>
 public sealed class LinuxSysfsProvider : IDeviceProvider
@@ -40,12 +40,15 @@ public sealed class LinuxSysfsProvider : IDeviceProvider
                 ? (!string.IsNullOrWhiteSpace(manufacturer) ? $"{manufacturer} {model}" : model)
                 : entryName;
 
+            // The kernel names HID batteries after the bus: "hidpp_battery_0", "hid-aa:bb:...-battery".
+            var isReceiver = entryName.StartsWith("hidpp", StringComparison.OrdinalIgnoreCase);
             var category = isPeripheral ? DeviceFingerprint.GuessCategory(name) : DeviceCategory.Laptop;
             var charging = status switch
             {
                 "charging" => ChargingState.Charging,
                 "full" => ChargingState.Full,
                 "discharging" => ChargingState.Discharging,
+                "not charging" => ChargingState.Full, // on mains, held at the charge limit
                 _ => ChargingState.Unknown
             };
 
@@ -56,7 +59,8 @@ public sealed class LinuxSysfsProvider : IDeviceProvider
                 Category = category,
                 BatteryPct = pct.Value,
                 ChargingState = charging,
-                ConnectionType = isPeripheral ? ConnectionType.Bluetooth : ConnectionType.System,
+                ConnectionType = !isPeripheral ? ConnectionType.System
+                    : isReceiver ? ConnectionType.HidWireless24Ghz : ConnectionType.Bluetooth,
                 LastSeen = now,
                 IsConnected = true,
                 Source = Name
@@ -188,16 +192,31 @@ public sealed class UPowerProvider : IDeviceProvider
         return devices;
     }
 
+    // Section headers `upower --dump` prints above the battery properties of each device kind.
+    private static readonly Dictionary<string, DeviceCategory> KindCategories = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["battery"] = DeviceCategory.Other, ["mouse"] = DeviceCategory.Mouse, ["touchpad"] = DeviceCategory.Mouse,
+        ["keyboard"] = DeviceCategory.Keyboard, ["gaming-input"] = DeviceCategory.Gamepad, ["pen"] = DeviceCategory.Stylus,
+        ["headset"] = DeviceCategory.Headset, ["headphones"] = DeviceCategory.Headset, ["phone"] = DeviceCategory.Other,
+        ["tablet"] = DeviceCategory.Other, ["media-player"] = DeviceCategory.Other, ["speakers"] = DeviceCategory.Other,
+        ["other-audio"] = DeviceCategory.Other, ["wearable"] = DeviceCategory.Other, ["remote-control"] = DeviceCategory.Other,
+        ["bluetooth-generic"] = DeviceCategory.Other, ["pda"] = DeviceCategory.Other, ["camera"] = DeviceCategory.Other,
+        ["toy"] = DeviceCategory.Other
+    };
+
     private static void AddBattery(IReadOnlyList<string> lines, ICollection<Device> devices, DateTimeOffset now)
     {
         var properties = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var isBattery = false;
+        // UPower's aggregate "DisplayDevice" repeats the real batteries.
+        if (lines[0].TrimEnd().EndsWith("/DisplayDevice", StringComparison.Ordinal)) return;
+
+        DeviceCategory? kind = null;
         foreach (var line in lines.Skip(1))
         {
             var trimmed = line.Trim();
-            if (trimmed.Equals("battery", StringComparison.OrdinalIgnoreCase))
+            if (kind is null && KindCategories.TryGetValue(trimmed, out var kindCategory))
             {
-                isBattery = true;
+                kind = kindCategory;
                 continue;
             }
 
@@ -206,14 +225,23 @@ public sealed class UPowerProvider : IDeviceProvider
                 properties[trimmed[..colon].Trim()] = trimmed[(colon + 1)..].Trim();
         }
 
-        if (!isBattery || properties.TryGetValue("present", out var present) && present.Equals("no", StringComparison.OrdinalIgnoreCase))
+        if (kind is null || properties.TryGetValue("present", out var present) && present.Equals("no", StringComparison.OrdinalIgnoreCase))
             return;
         if (!properties.TryGetValue("percentage", out var percentage)) return;
 
-        var number = percentage.TrimEnd().TrimEnd('%').Trim();
+        // "50% (should be ignored)" accompanies devices that only report a level word.
+        var number = percentage.Split('%')[0].Trim();
         if (!double.TryParse(number, System.Globalization.NumberStyles.Float,
                 System.Globalization.CultureInfo.InvariantCulture, out var pct))
             return;
+
+        int? coarse = properties.TryGetValue("battery-level", out var levelText)
+            ? levelText.ToLowerInvariant() switch
+            {
+                "critical" => 5, "low" => 15, "normal" => 55, "high" => 80, "full" => 100, _ => null
+            }
+            : null;
+        if (coarse.HasValue) pct = coarse.Value;
 
         properties.TryGetValue("native-path", out var nativePath);
         properties.TryGetValue("vendor", out var manufacturer);
@@ -226,12 +254,13 @@ public sealed class UPowerProvider : IDeviceProvider
         var name = !string.IsNullOrWhiteSpace(model)
             ? (!string.IsNullOrWhiteSpace(manufacturer) ? $"{manufacturer} {model}" : model)
             : nativePath ?? "UPower battery";
-        var category = isSystemBattery ? DeviceCategory.Laptop : DeviceFingerprint.GuessCategory(name);
+        var idCategory = isSystemBattery ? DeviceCategory.Laptop : DeviceFingerprint.GuessCategory(name);
+        var category = isSystemBattery || kind == DeviceCategory.Other ? idCategory : kind.Value;
         var charging = state?.ToLowerInvariant() switch
         {
             "charging" or "pending-charge" => ChargingState.Charging,
             "fully-charged" or "full" => ChargingState.Full,
-            "discharging" or "pending-discharge" => ChargingState.Discharging,
+            "discharging" or "pending-discharge" or "empty" => ChargingState.Discharging,
             _ => ChargingState.Unknown
         };
 
@@ -245,7 +274,8 @@ public sealed class UPowerProvider : IDeviceProvider
 
         devices.Add(new Device
         {
-            Id = DeviceFingerprint.Compute(category, manufacturer, model, serial ?? nativePath ?? name),
+            Id = DeviceFingerprint.Compute(idCategory, manufacturer, model, serial ?? nativePath ?? name),
+            IsCoarseLevel = coarse.HasValue,
             Name = name,
             Category = category,
             BatteryPct = Math.Clamp((int)Math.Round(pct), 0, 100),

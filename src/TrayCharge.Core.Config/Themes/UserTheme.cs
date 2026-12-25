@@ -43,8 +43,8 @@ public sealed class UserTheme
             BuiltIn = builtIn,
             Name = name,
             DefaultStyle = a.DefaultStyle,
-            ShowPercent = true,
-            DeviceShapes = cfg.Groups.Count > 0 && cfg.Groups[0].UseDeviceIcon,
+            ShowPercent = cfg.Groups.Count > 0 ? cfg.Groups[0].ShowPercent : a.DefaultShowPercent,
+            DeviceShapes = cfg.Groups.Count > 0 ? cfg.Groups[0].UseDeviceIcon : a.DefaultUseDeviceIcon,
             Material = a.Material,
             TintColor = a.TintColor,
             TintOpacity = a.TintOpacity,
@@ -60,6 +60,8 @@ public sealed class UserTheme
     public void ApplyToAppearance(AppearanceConfig a)
     {
         a.DefaultStyle = DefaultStyle;
+        a.DefaultShowPercent = ShowPercent;
+        a.DefaultUseDeviceIcon = DeviceShapes;
         a.Material = Material;
         a.TintColor = TintColor;
         a.TintOpacity = TintOpacity;

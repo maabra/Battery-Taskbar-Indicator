@@ -51,9 +51,12 @@ public static class ConfigMigrator
 
         if (node is JsonObject obj)
         {
-            foreach (var (key, child) in obj)
+            // Snapshot first: a JsonObject cannot be modified while it is being enumerated.
+            foreach (var (key, child) in obj.ToList())
             {
-                if ((key == "Style" || key == "DefaultStyle")
+                // Config files are camelCase, theme files PascalCase.
+                if ((key.Equals("style", StringComparison.OrdinalIgnoreCase) ||
+                     key.Equals("defaultStyle", StringComparison.OrdinalIgnoreCase))
                     && child is JsonValue cv && cv.TryGetValue<string>(out var style)
                     && LegacyStyleMap.TryGetValue(style, out var replacement))
                 {

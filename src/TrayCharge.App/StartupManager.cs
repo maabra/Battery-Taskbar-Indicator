@@ -106,6 +106,7 @@ internal static class StartupManager
         }
 
         if (!TryGetLaunch(out var executable, out var arguments)) return;
+        arguments.Add("--minimized");
 
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var entry = string.Join('\n',
@@ -129,6 +130,7 @@ internal static class StartupManager
         }
 
         if (!TryGetLaunch(out var executable, out var arguments)) return;
+        arguments.Add("--minimized");
 
         var programArguments = new XElement("array",
             new[] { executable }.Concat(arguments).Select(argument => new XElement("string", argument)));
@@ -148,17 +150,18 @@ internal static class StartupManager
         document.Save(path);
     }
 
-    private static bool TryGetLaunch(out string executable, out string[] arguments)
+    /// <summary>How to start this app again; development runs go through the dotnet host.</summary>
+    internal static bool TryGetLaunch(out string executable, out List<string> arguments)
     {
         executable = Environment.ProcessPath ?? string.Empty;
-        arguments = ["--minimized"];
+        arguments = [];
         if (string.IsNullOrWhiteSpace(executable)) return false;
 
         if (Path.GetFileNameWithoutExtension(executable).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
         {
             var assembly = System.Reflection.Assembly.GetEntryAssembly()?.Location;
             if (string.IsNullOrWhiteSpace(assembly)) return false;
-            arguments = [assembly, "--minimized"];
+            arguments.Add(assembly);
         }
 
         return true;
@@ -168,5 +171,6 @@ internal static class StartupManager
         => "\"" + value.Replace("\\", "\\\\", StringComparison.Ordinal)
             .Replace("\"", "\\\"", StringComparison.Ordinal)
             .Replace("$", "\\$", StringComparison.Ordinal)
-            .Replace("`", "\\`", StringComparison.Ordinal) + "\"";
+            .Replace("`", "\\`", StringComparison.Ordinal)
+            .Replace("%", "%%", StringComparison.Ordinal) + "\"";
 }

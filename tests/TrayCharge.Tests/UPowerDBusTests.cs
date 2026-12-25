@@ -8,7 +8,7 @@ public class UPowerDBusTests
     private static readonly DateTimeOffset Now = new(2026, 12, 19, 12, 0, 0, TimeSpan.Zero);
 
     private static Dictionary<string, object?> BatteryProps(
-        uint type = 2, double percentage = 57.5, long state = 3, bool isPresent = true,
+        uint type = 2, double percentage = 57.5, long state = 2, bool isPresent = true,
         string? vendor = "ACME", string? model = "Mouse Pro", string? serial = "SN123", string? nativePath = null) => new()
     {
         ["Type"] = type,
@@ -39,7 +39,6 @@ public class UPowerDBusTests
     [InlineData(1)]  // LinePower
     [InlineData(3)]  // Ups
     [InlineData(4)]  // MonitorPanel
-    [InlineData(6)]  // AppleEmbeddedBatteryi
     public void Map_NonBatteryTypes_ReturnsNull(uint type)
     {
         Assert.Null(UPowerDeviceMapper.Map(BatteryProps(type: type), Now));
@@ -62,13 +61,14 @@ public class UPowerDBusTests
     }
 
     [Theory]
-    [InlineData(2, ChargingState.Charging)]
-    [InlineData(6, ChargingState.Charging)] // PendingCharge
-    [InlineData(3, ChargingState.Discharging)]
-    [InlineData(7, ChargingState.Discharging)] // PendingDischarge
-    [InlineData(5, ChargingState.Full)]
-    [InlineData(4, ChargingState.Unknown)] // Empty
-    [InlineData(1, ChargingState.Unknown)]
+    // Codes from upower's libupower-glib/up-types.h (UpDeviceState).
+    [InlineData(0, ChargingState.Unknown)]
+    [InlineData(1, ChargingState.Charging)]
+    [InlineData(2, ChargingState.Discharging)]
+    [InlineData(3, ChargingState.Discharging)] // Empty
+    [InlineData(4, ChargingState.Full)]
+    [InlineData(5, ChargingState.Charging)]    // PendingCharge
+    [InlineData(6, ChargingState.Discharging)] // PendingDischarge
     [InlineData(99, ChargingState.Unknown)]
     public void Map_StateCodes(long code, ChargingState expected)
     {
@@ -104,10 +104,42 @@ public class UPowerDBusTests
     public void Map_PeripheralGeneric_IsBluetoothWithGuessedCategory()
     {
         var device = UPowerDeviceMapper.Map(
-            BatteryProps(type: 5, vendor: null, model: "WH-1000XM5", nativePath: "/org/bluez/hci0/dev_AA"), Now);
+            BatteryProps(type: 17, vendor: null, model: "WH-1000XM5", nativePath: "/org/bluez/hci0/dev_AA"), Now);
         Assert.NotNull(device);
         Assert.Equal(ConnectionType.Bluetooth, device.ConnectionType);
         Assert.Equal(DeviceCategory.Headset, device.Category);
+    }
+
+    [Theory]
+    [InlineData(5, DeviceCategory.Mouse)]
+    [InlineData(6, DeviceCategory.Keyboard)]
+    [InlineData(12, DeviceCategory.Gamepad)]
+    [InlineData(17, DeviceCategory.Headset)]
+    public void Map_UsesUPowerDeviceType(uint type, DeviceCategory expected)
+        => Assert.Equal(expected, UPowerDeviceMapper.Map(BatteryProps(type: type, model: "X1"), Now)!.Category);
+
+    [Fact]
+    public void Map_BatteryThatDoesNotPowerTheComputer_IsAPeripheral()
+    {
+        var props = BatteryProps();
+        props["PowerSupply"] = false;
+        Assert.Equal(DeviceCategory.Mouse, UPowerDeviceMapper.Map(props, Now)!.Category);
+    }
+
+    [Fact]
+    public void Map_TimeToEmptyAndCoarseLevel()
+    {
+        var props = BatteryProps();
+        props["TimeToEmpty"] = 5400L;
+        props["BatteryLevel"] = 1u; // none: the percentage is real
+        var exact = UPowerDeviceMapper.Map(props, Now)!;
+        Assert.Equal(TimeSpan.FromMinutes(90), exact.TimeRemaining);
+        Assert.False(exact.IsCoarseLevel);
+
+        props["BatteryLevel"] = 3u; // low
+        var coarse = UPowerDeviceMapper.Map(props, Now)!;
+        Assert.True(coarse.IsCoarseLevel);
+        Assert.Equal(15, coarse.BatteryPct);
     }
 
     [Fact]
@@ -127,6 +159,57 @@ public class UPowerDBusTests
         Assert.NotNull(a);
         Assert.NotNull(b);
         Assert.Equal(a.Id, b.Id);
+    }
+}
+
+public class UPowerDumpParserTests
+{
+    // Layout of `upower --dump` (upower 1.90), including the entries that must be skipped.
+    private const string Dump = """
+        Device: /org/freedesktop/UPower/devices/line_power_AC
+          native-path:          AC
+          power supply:         yes
+          line-power
+            online:              yes
+
+        Device: /org/freedesktop/UPower/devices/battery_BAT0
+          native-path:          BAT0
+          vendor:               LGC
+          model:                5B10W
+          power supply:         yes
+          battery
+            present:             yes
+            state:               discharging
+            percentage:          73%
+
+        Device: /org/freedesktop/UPower/devices/mouse_hidpp_battery_0
+          native-path:          hidpp_battery_0
+          model:                G305
+          power supply:         no
+          mouse
+            present:             yes
+            state:               discharging
+            battery-level:       normal
+            percentage:          55% (should be ignored)
+
+        Device: /org/freedesktop/UPower/devices/DisplayDevice
+          power supply:         yes
+          battery
+            present:             yes
+            state:               discharging
+            percentage:          73%
+
+        Daemon:
+          daemon-version:  1.90.2
+        """;
+
+    [Fact]
+    public void ParsesLaptopAndPeripherals_SkipsLinePowerAndDisplayDevice()
+    {
+        var devices = UPowerProvider.ParseDump(Dump, DateTimeOffset.UtcNow);
+        Assert.Equal([73, 55], devices.Select(d => d.BatteryPct));
+        Assert.Equal([DeviceCategory.Laptop, DeviceCategory.Mouse], devices.Select(d => d.Category));
+        Assert.True(devices[1].IsCoarseLevel);
     }
 }
 

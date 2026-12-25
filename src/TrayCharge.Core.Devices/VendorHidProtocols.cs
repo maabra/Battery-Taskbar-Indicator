@@ -7,8 +7,12 @@ public readonly record struct VendorReading(
     ConnectionType Connection,
     string? Model,
     int? VoltageMv = null,
-    bool PercentKnown = true)
+    bool PercentKnown = true,
+    int Slot = 0,
+    DeviceCategory? Category = null)
 {
+    // Slot: position behind a receiver that serves several devices; 0 for one-to-one links.
+
     public bool IsSane => Percent is >= 0 and <= 100;
 }
 
@@ -92,11 +96,43 @@ public interface IVendorBatteryProtocol
 }
 
 /// <summary>
+/// A protocol that needs a back-and-forth conversation (each request depends on the previous
+/// reply) or serves several devices behind one receiver. It drives the channel itself.
+/// </summary>
+public interface IVendorBatteryDialogue
+{
+    /// <summary>Runs the read-only conversation; returns one reading per device that answered.</summary>
+    IReadOnlyList<VendorReading> Read(Hid.IHidChannel channel, CancellationToken ct);
+}
+
+/// <summary>Every vendor protocol, in probing order. Adding a brand means adding one entry here.</summary>
+public static class VendorProtocols
+{
+    public static readonly IReadOnlyList<IVendorBatteryProtocol> All =
+    [
+        new VxeVendorProtocol(),
+        new FlydigiVendorProtocol(),
+        new LogitechHidppVendorProtocol(),
+        new RazerVendorProtocol(),
+        new RaigorVendorProtocol(),
+        new PlayStationVendorProtocol(),
+        new SwitchProVendorProtocol(),
+        new LamzuVendorProtocol(),
+        new VgnZhouVendorProtocol(),
+        new ZowieEcCwVendorProtocol(),
+        new ZowieDwVendorProtocol(),
+        new MchoseMouseVendorProtocol(),
+        new MchoseKeyboardVendorProtocol(),
+    ];
+}
+
+/// <summary>
 /// Razer 2.4 GHz dongle battery protocol (VID 0x1532), feature-report based.
-/// Wire format cross-checked against the BatteryHub driver (razer.cpp): 91-byte
-/// feature report with report id 0, tid 0x1F for mice, class 0x07, command 0x80
-/// (battery level, byte 9 = 0..255) and 0x84 (charging flag), XOR checksum over
-/// bytes 2..87 stored at byte 88. Only read-only queries are ever sent.
+/// Layout of the 90-byte razer_report from OpenRazer's razercommon.h, preceded by report id 0:
+/// status, transaction id (0x1F for current mice), 2 x remaining packets, protocol type, data
+/// size, class 0x07, command 0x80 (battery level, argument 1 = 0..255) or 0x84 (charging flag),
+/// 80 argument bytes, XOR checksum over report bytes 2..87, reserved.
+/// Only read-only queries are ever sent.
 /// </summary>
 public sealed class RazerVendorProtocol : IVendorBatteryProtocol
 {
@@ -124,14 +160,15 @@ public sealed class RazerVendorProtocol : IVendorBatteryProtocol
 
     private static byte[] Build(byte id)
     {
-        var rep = new byte[91];
-        rep[1] = MouseTid;
-        rep[5] = 0x02;
-        rep[6] = ClassBattery;
-        rep[7] = id;
+        var rep = new byte[91]; // rep[0] is the report id
+        var a = rep.AsSpan(1);
+        a[1] = MouseTid;
+        a[5] = 0x02;
+        a[6] = ClassBattery;
+        a[7] = id;
         byte crc = 0;
-        for (var i = 2; i < 88; i++) crc ^= rep[i];
-        rep[88] = crc;
+        for (var i = 2; i < 88; i++) crc ^= a[i];
+        a[88] = crc;
         return rep;
     }
 

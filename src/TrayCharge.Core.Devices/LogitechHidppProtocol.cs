@@ -1,151 +1,167 @@
+using System.Text;
+using TrayCharge.Core.Devices.Hid;
+
 namespace TrayCharge.Core.Devices;
 
 /// <summary>
-/// Logitech Unifying / Bolt receiver battery protocol over raw HID (VID 0x046D).
+/// Logitech receivers (Unifying, Bolt, Lightspeed; VID 0x046D) over HID++ 2.0.
 ///
-/// Spec: Logitech's public HID++ 2.0 documentation, cross-checked against Solaar,
-/// libratbag, OpenLogi and the community BatteryLevels implementation
-/// (wolf123450/BatteryLevels, verified on MX Vertical / MX Keys over Unifying).
+/// Wire format, as in the Linux kernel's hid-logitech-hidpp.c and Solaar:
+///   [report id, device index, feature index, (function &lt;&lt; 4) | software id, params...]
+/// Requests go out as long reports (id 0x11, 20 bytes) so that request and reply share one
+/// Windows collection. A reply echoes bytes 1-3; an error carries feature index 0xFF.
 ///
-/// Wire format (short request, report ID 0x10, 8 bytes on the wire):
-///   [0x10, slot, featureHi, featureLo, (func &lt;&lt; 4) | swId, p0, p1, p2]
-/// Replies arrive as long reports (ID 0x11, 20 bytes); payload byte 0 is at
-/// response index 4 (indices 0..3 are report id / device flags).
+/// For each paired slot (1..6) the root feature (index 0) translates a feature id into the
+/// slot's runtime index, then the battery is read with
+///   0x1004 UNIFIED_BATTERY  function 1: [percent, level flags, status, external power]
+///   0x1000 BATTERY_STATUS   function 0: [percent, next step, status]
+/// and the name and type with 0x0005 DEVICE_NAME.
 ///
-/// Flow per paired-device slot (1..6):
-///   1. getFeature — root feature 0x0001, function 0, params = target feature id.
-///      Reply byte 4 = runtime feature index (0 = device does not have it).
-///   2. battery — feature = runtime index, function 0 (getBatteryLevelStatus).
-///      Reply byte 4 = charge %, byte 5 = next lower step, byte 6 = status:
-///      0 discharging, 1 recharging, 2 almost full, 3 full, 4 slow recharge,
-///      5 invalid battery, 6 thermal error, 7 other.
-///      Quirk: status 3 with 0 % means "charge complete" reported after a full
-///      top-up reset -> normalised to 100 % (matches Solaar / OpenLogi behaviour).
-///
-/// The query list is built lazily per probe: the battery query for a slot can only
-/// be assembled once the getFeature reply has revealed that slot's runtime index,
-/// so <see cref="BuildQueries"/> returns an indexer that computes each report on
-/// access. SAFETY: only read-only feature queries are ever sent — nothing is
-/// paired, unpaired, reconfigured or written to the device.
-///
-/// Known limitation (v1): one Unifying/Bolt receiver yields ONE device entry — the
-/// first slot that answers. Showing every paired mouse/keyboard on the same
-/// receiver needs a provider change (multiple devices per interface path).
+/// SAFETY: only these read-only queries are ever sent; nothing is paired or configured.
 /// </summary>
-public sealed class LogitechHidppVendorProtocol : IVendorBatteryProtocol
+public sealed class LogitechHidppVendorProtocol : IVendorBatteryProtocol, IVendorBatteryDialogue
 {
-    /// <summary>Vendor usage page every HID++ report lives on.</summary>
     public const ushort VendorUsagePage = 0xFF00;
-    public const byte ShortReportId = 0x10;
     public const byte LongReportId = 0x11;
-    public const byte SoftwareId = 0x01;
-    public const ushort RootFeature = 0x0001;
-    public const ushort BatteryFeature = 0x1000;
+    public const int LongReportLength = 20;
+    /// <summary>Marks our requests; the kernel uses 1, so replies to it are not mistaken for ours.</summary>
+    public const byte SoftwareId = 0x0B;
+    public const ushort DeviceNameFeature = 0x0005;
+    public const ushort BatteryStatusFeature = 0x1000;
+    public const ushort UnifiedBatteryFeature = 0x1004;
 
-    /// <summary>Unifying receivers pair up to six devices (slots 1..6).</summary>
+    /// <summary>A Unifying or Bolt receiver pairs up to six devices.</summary>
     public const int SlotCount = 6;
+
+    private const int ReplyTimeoutMs = 300;
+    private const byte ErrorFeatureIndex = 0xFF;
+
+    /// <summary>Name and type never change for a slot's device, so they are asked for once.</summary>
+    private readonly Dictionary<int, (string Name, DeviceCategory? Category)> _identities = new();
 
     public string Name => "VendorHid";
     public string VidToken => "046d";
 
-    /// <summary>Unifying and Bolt receiver PIDs (Logi Bolt adds c548-class receivers).</summary>
+    /// <summary>Receiver product ids, from Solaar's base_usb.py.</summary>
     public IReadOnlySet<string> Pids { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
-        "c52b", "c52c", "c531", "c532", "c534", "c539", "c53a", "c548",
+        "c52b", "c532",                                                 // Unifying
+        "c548",                                                         // Bolt
+        "c52c", "c52f", "c531", "c534",                                 // Nano
+        "c539", "c53a", "c53d", "c53f", "c541", "c545", "c547", "c54d", // Lightspeed
     };
 
-    // Per-probe conversation state. The provider probes interface paths strictly
-    // sequentially (it awaits each probe), and BuildQueries resets this at the
-    // start of every probe, so a single slot of state is safe; the lock guards
-    // against any future parallel probing.
-    private readonly object _gate = new();
-    private int _runtimeIndex;
-
     public bool MatchesCollection(ushort usagePage, ushort inputReportLength, ushort outputReportLength)
-        => usagePage == VendorUsagePage;
+        => usagePage == VendorUsagePage && inputReportLength == LongReportLength && outputReportLength == LongReportLength;
 
-    /// <summary>
-    /// Builds the 2 x <see cref="SlotCount"/> query sequence. Even indices are
-    /// getFeature probes, odd indices are battery reads that reuse the runtime
-    /// index the previous (even) reply revealed — hence the lazy indexer.
-    /// </summary>
-    public IReadOnlyList<byte[]> BuildQueries(ushort usagePage, ushort inputReportLength, ushort outputReportLength)
-    {
-        lock (_gate) _runtimeIndex = 0;
-        return new SlotQueries(this);
-    }
-
-    internal byte[] GetFeatureQuery(int slot)
-        => BuildReport(slot, RootFeature, function: 0,
-            p0: (byte)(BatteryFeature >> 8), p1: (byte)(BatteryFeature & 0xFF), p2: 0);
-
-    internal byte[] BuildBatteryQuery(int slot)
-    {
-        lock (_gate)
-            return BuildReport(slot, (ushort)_runtimeIndex, function: 0, 0, 0, 0);
-    }
-
-    private static byte[] BuildReport(int slot, ushort feature, byte function, byte p0, byte p1, byte p2)
-        => [ShortReportId, (byte)slot, (byte)(feature >> 8), (byte)feature,
-            (byte)((function << 4) | SoftwareId), p0, p1, p2];
-
-    public VendorReading? Parse(int queryIndex, ushort usagePage, ReadOnlySpan<byte> response)
-    {
-        if (usagePage != VendorUsagePage) return null;
-        if (response.Length < 8 || response[0] != LongReportId) return null;
-
-        if (queryIndex % 2 == 0)
-        {
-            // getFeature reply: byte 4 is the runtime index (0 = unsupported).
-            lock (_gate) _runtimeIndex = response[4];
-            return null;
-        }
-
-        lock (_gate)
-        {
-            // getFeature reported no runtime index for this slot: the reply to the
-            // battery query is an error frame, not a reading.
-            if (_runtimeIndex == 0) return null;
-        }
-
-        var percent = response[4];
-        var status = response[6];
-        if (percent > 100) return null;
-
-        // Firmware quirk: "charge complete" after a reset can report 0 %.
-        if (status == 3 && percent == 0) percent = 100;
-
-        var charging = status is >= 1 and <= 4;
-        return new VendorReading(percent, charging, ConnectionType.HidWireless24Ghz, null);
-    }
+    public IReadOnlyList<byte[]> BuildQueries(ushort usagePage, ushort inputReportLength, ushort outputReportLength) => [];
+    public VendorReading? Parse(int queryIndex, ushort usagePage, ReadOnlySpan<byte> response) => null; // see Read
 
     public string FallbackName(string vid, string pid) => $"Logitech Wireless Device ({pid.ToUpperInvariant()})";
 
-    /// <summary>
-    /// Lazily computes each HID++ report so battery reads can carry the runtime
-    /// feature index discovered by the preceding getFeature reply.
-    /// </summary>
-    private sealed class SlotQueries : IReadOnlyList<byte[]>
+    public IReadOnlyList<VendorReading> Read(IHidChannel channel, CancellationToken ct)
     {
-        private readonly LogitechHidppVendorProtocol _owner;
-        public SlotQueries(LogitechHidppVendorProtocol owner) => _owner = owner;
-
-        public int Count => SlotCount * 2;
-
-        public byte[] this[int index]
+        var readings = new List<VendorReading>();
+        for (var slot = 1; slot <= SlotCount; slot++)
         {
-            get
-            {
-                var slot = index / 2 + 1;
-                return index % 2 == 0 ? _owner.GetFeatureQuery(slot) : _owner.BuildBatteryQuery(slot);
-            }
-        }
+            ct.ThrowIfCancellationRequested();
+            if (ReadBattery(channel, slot, ct) is not { } reading) continue;
 
-        public IEnumerator<byte[]> GetEnumerator()
-        {
-            for (var i = 0; i < Count; i++) yield return this[i];
+            if (!_identities.TryGetValue(slot, out var identity) && ReadIdentity(channel, slot, ct) is { } fresh)
+                _identities[slot] = identity = fresh;
+            readings.Add(reading with { Slot = slot, Model = identity.Name, Category = identity.Category });
         }
-
-        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+        return readings;
     }
+
+    private static VendorReading? ReadBattery(IHidChannel channel, int slot, CancellationToken ct)
+    {
+        // No answer at all to the first lookup means an empty slot or a sleeping device.
+        if (Request(channel, slot, 0, 0, ct, Hi(UnifiedBatteryFeature), Lo(UnifiedBatteryFeature)) is not { } root) return null;
+        if (root[0] != 0)
+            return Request(channel, slot, root[0], 1, ct) is { } unified ? ParseUnified(unified) : null;
+
+        return FeatureIndex(channel, slot, BatteryStatusFeature, ct) is { } index &&
+               Request(channel, slot, index, 0, ct) is { } status
+            ? ParseStatus(status)
+            : null;
+    }
+
+    /// <summary>0x1004 reply. Devices without a fuel gauge leave the percentage 0 and only set a level flag.</summary>
+    internal static VendorReading? ParseUnified(ReadOnlySpan<byte> p)
+    {
+        if (p.Length < 3 || p[0] > 100) return null;
+        int percent = p[0] != 0 ? p[0] : p[1] switch { 8 => 100, 4 => 55, 2 => 15, 1 => 5, _ => 0 };
+        if (p[2] == 3) percent = 100;
+        return new VendorReading(percent, p[2] is 1 or 2 or 3, ConnectionType.HidWireless24Ghz, null,
+            PercentKnown: percent > 0 || p[2] == 0);
+    }
+
+    /// <summary>0x1000 reply: status 0 discharging, 1 recharging, 2 almost full, 3 full, 4 slow recharge, 5+ errors.</summary>
+    internal static VendorReading? ParseStatus(ReadOnlySpan<byte> p)
+    {
+        if (p.Length < 3 || p[0] > 100) return null;
+        var status = p[2];
+        // While charging many devices report 0 % because they cannot measure the level.
+        var percent = status == 3 ? 100 : (int)p[0];
+        return new VendorReading(percent, status is >= 1 and <= 4, ConnectionType.HidWireless24Ghz, null,
+            PercentKnown: percent > 0);
+    }
+
+    private static (string Name, DeviceCategory? Category)? ReadIdentity(IHidChannel channel, int slot, CancellationToken ct)
+    {
+        if (FeatureIndex(channel, slot, DeviceNameFeature, ct) is not { } index) return null;
+        if (Request(channel, slot, index, 0, ct) is not { } lengthReply) return null;
+
+        var length = Math.Min((int)lengthReply[0], 64);
+        var bytes = new List<byte>(length);
+        while (bytes.Count < length)
+        {
+            if (Request(channel, slot, index, 1, ct, (byte)bytes.Count) is not { } part) return null;
+            bytes.AddRange(part.Take(length - bytes.Count));
+        }
+
+        var name = MacNativeParsing.SanitizeDeviceName(Encoding.UTF8.GetString(bytes.ToArray()));
+        if (name is null) return null;
+        if (!name.StartsWith("Logi", StringComparison.OrdinalIgnoreCase)) name = $"Logitech {name}";
+
+        DeviceCategory? category = Request(channel, slot, index, 2, ct)?[0] switch
+        {
+            0 or 2 => DeviceCategory.Keyboard,    // keyboard, numpad
+            3 or 4 or 5 => DeviceCategory.Mouse,  // mouse, touchpad, trackball
+            8 => DeviceCategory.Headset,
+            _ => null
+        };
+        return (name, category);
+    }
+
+    private static byte? FeatureIndex(IHidChannel channel, int slot, ushort feature, CancellationToken ct)
+        => Request(channel, slot, 0, 0, ct, Hi(feature), Lo(feature)) is { } reply && reply[0] != 0 ? reply[0] : null;
+
+    /// <summary>Sends one request and returns the 16 parameter bytes of its reply, or null on error or timeout.</summary>
+    private static byte[]? Request(IHidChannel channel, int slot, byte featureIndex, byte function, CancellationToken ct, params byte[] parameters)
+    {
+        var call = (byte)((function << 4) | SoftwareId);
+        var request = new byte[LongReportLength];
+        request[0] = LongReportId;
+        request[1] = (byte)slot;
+        request[2] = featureIndex;
+        request[3] = call;
+        parameters.CopyTo(request, 4);
+        if (!channel.Write(request)) return null;
+
+        var deadline = Environment.TickCount64 + ReplyTimeoutMs;
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            var left = (int)(deadline - Environment.TickCount64);
+            if (left <= 0 || channel.Read(left) is not { } r) return null;
+            if (r.Length < LongReportLength || r[0] != LongReportId || r[1] != slot) continue; // someone else's traffic
+            if (r[2] == ErrorFeatureIndex && r[3] == featureIndex && r[4] == call) return null;
+            if (r[2] == featureIndex && r[3] == call) return r[4..LongReportLength];
+        }
+    }
+
+    private static byte Hi(ushort value) => (byte)(value >> 8);
+    private static byte Lo(ushort value) => (byte)value;
 }

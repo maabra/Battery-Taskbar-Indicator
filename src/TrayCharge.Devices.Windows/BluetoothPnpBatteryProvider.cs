@@ -10,7 +10,8 @@ namespace TrayCharge.Devices.Windows;
 public sealed class BluetoothPnpBatteryProvider : IDeviceProvider
 {
     private const string BatteryPctKey = "{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2";
-    private const string IsConnectedKey = "System.Devices.Aep.IsConnected";
+    /// <summary>DEVPKEY for the link state; Windows keeps the last battery level of disconnected devices.</summary>
+    private const string IsConnectedKey = "{83DA6326-97A6-4088-9453-A1923F573B29} 15";
 
     public string Name => "BluetoothPnP";
     public bool IsSupported => OperatingSystem.IsWindows();
@@ -60,6 +61,7 @@ public sealed class BluetoothPnpBatteryProvider : IDeviceProvider
                 });
             }
         }
+        catch (OperationCanceledException) { throw; }
         catch
         {
             // Never propagate WinRT enumeration failures.

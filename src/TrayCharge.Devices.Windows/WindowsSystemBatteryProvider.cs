@@ -39,6 +39,10 @@ public sealed class WindowsSystemBatteryProvider : IDeviceProvider
                 BatteryPct = Math.Clamp((int)status.BatteryLifePercent, 0, 100),
                 ChargingState = charging,
                 ConnectionType = ConnectionType.System,
+                // -1 means unknown or on mains power.
+                TimeRemaining = charging == ChargingState.Discharging && status.BatteryLifeTime > 0
+                    ? TimeSpan.FromSeconds(status.BatteryLifeTime)
+                    : null,
                 LastSeen = DateTimeOffset.UtcNow,
                 IsConnected = true,
                 Source = Name

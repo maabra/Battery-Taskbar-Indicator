@@ -128,6 +128,63 @@ public sealed class ConfigTests : IDisposable
     }
 
     [Fact]
+    public void Migrator_RemapsRemovedStyles_InConfigAndThemeCasing()
+    {
+        var root = System.Text.Json.Nodes.JsonNode.Parse(
+            """{"schemaVersion":1,"appearance":{"defaultStyle":"Segmented"},"groups":[{"style":"BadgeOutline"}],"Theme":{"DefaultStyle":"Segmented"}}""")!.AsObject();
+        ConfigMigrator.Migrate(root);
+        Assert.Equal("SolidBar", (string?)root["appearance"]!["defaultStyle"]);
+        Assert.Equal("Badge", (string?)root["groups"]![0]!["style"]);
+        Assert.Equal("SolidBar", (string?)root["Theme"]!["DefaultStyle"]);
+    }
+
+    [Fact]
+    public async Task DebouncedSave_CapturesTheConfigAtCallTime_AndFlushWritesIt()
+    {
+        var paths = _paths;
+        var store = new ConfigStore(paths);
+        var config = new AppConfig();
+        config.General.BasePollMs = 45_000;
+        var pending = store.SaveAsync(config, debounceMs: 60_000);
+        config.General.BasePollMs = 99_000; // not saved yet
+
+        store.Flush();
+        await pending;
+        Assert.Equal(45_000, store.Load().Config.General.BasePollMs);
+
+        store.Save(store.Load().Config); // unchanged: must not rotate the backups
+        Assert.False(File.Exists(paths.BackupPath(1)));
+    }
+
+    [Fact]
+    public async Task FailedSave_IsReportedAndRetriedByTheNextFlush()
+    {
+        var store = new ConfigStore(_paths);
+        var failures = new List<string>();
+        store.SaveFailed += failures.Add;
+        Directory.CreateDirectory(_paths.ConfigTempPath); // a folder in the way of the temp file
+
+        var config = new AppConfig();
+        config.General.BasePollMs = 45_000;
+        await store.SaveAsync(config, debounceMs: 0);
+        Assert.Single(failures);
+
+        Directory.Delete(_paths.ConfigTempPath);
+        store.Flush();
+        Assert.Equal(45_000, store.Load().Config.General.BasePollMs);
+    }
+
+    [Fact]
+    public void ProfileImport_RejectsFilesThatAreNotProfiles()
+    {
+        var file = Path.Combine(_dir, "other.json");
+        File.WriteAllText(file, """{"name":"something else"}""");
+        var target = new AppConfig { Groups = { new TrayGroup { Name = "Keep" } } };
+        Assert.Throws<InvalidDataException>(() => ProfileIO.Import(file, target));
+        Assert.Single(target.Groups);
+    }
+
+    [Fact]
     public void FullConfigIO_RoundTripsEveryConfigSection()
     {
         var path = Path.Combine(_dir, "full-config.json");

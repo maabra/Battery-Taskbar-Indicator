@@ -31,17 +31,19 @@ public sealed class RazerProtocolTests
         {
             Assert.Equal(91, q.Length);
             Assert.Equal(0x00, q[0]);
-            Assert.Equal(RazerVendorProtocol.MouseTid, q[1]);
-            Assert.Equal(0x07, q[6]);
+            Assert.Equal(0x00, q[1]); // status: new command
+            Assert.Equal(RazerVendorProtocol.MouseTid, q[2]);
+            Assert.Equal(0x02, q[6]); // data size
+            Assert.Equal(0x07, q[7]); // command class
         }
 
-        Assert.Equal(RazerVendorProtocol.IdBattery, queries[0][7]);
-        Assert.Equal(RazerVendorProtocol.IdCharging, queries[1][7]);
+        Assert.Equal(RazerVendorProtocol.IdBattery, queries[0][8]);
+        Assert.Equal(RazerVendorProtocol.IdCharging, queries[1][8]);
 
-        // checksum over bytes 2..87 stored at byte 88
+        // The report id precedes the 90-byte report, whose checksum covers bytes 2..87 and sits at 88.
         byte crc = 0;
-        for (var i = 2; i < 88; i++) crc ^= queries[0][i];
-        Assert.Equal(crc, queries[0][88]);
+        for (var i = 2; i < 88; i++) crc ^= queries[0][1 + i];
+        Assert.Equal(crc, queries[0][1 + 88]);
     }
 
     [Theory]

@@ -74,7 +74,11 @@ public static class LinuxContextProbe
 
         var rootOutput = RunQuiet(xprop, ["-root", "_NET_ACTIVE_WINDOW"]);
         if (!TryParseActiveWindowId(rootOutput, out var windowId))
-            return (null, null); // no active-window tracking (non-EWMH WM)
+        {
+            // "No window has focus" is a definite answer: leaving a fullscreen game for an empty
+            // desktop must clear the state. Anything else means the WM does not track it.
+            return IsNoActiveWindow(rootOutput) ? (false, false) : (null, null);
+        }
 
         var stateOutput = RunQuiet(xprop, ["-id", windowId, "_NET_WM_STATE"]);
         return (HasFullscreenState(stateOutput), HasMaximizedState(stateOutput));
@@ -95,7 +99,8 @@ public static class LinuxContextProbe
             const string prefix = "_NET_ACTIVE_WINDOW(WINDOW): window id #";
             if (!line.StartsWith(prefix, StringComparison.Ordinal)) continue;
 
-            var value = line[prefix.Length..].Trim();
+            // Some window managers list a second entry: "0x3a00007, 0x0".
+            var value = line[prefix.Length..].Split(',')[0].Trim();
             if (value.Length == 0) return false;
             if (value.Equals("0x0", StringComparison.OrdinalIgnoreCase) ||
                 value.Equals("0", StringComparison.OrdinalIgnoreCase))
@@ -107,6 +112,11 @@ public static class LinuxContextProbe
 
         return false;
     }
+
+    /// <summary>True when the window manager tracks the active window and reports that there is none.</summary>
+    public static bool IsNoActiveWindow(string? xpropRootOutput)
+        => xpropRootOutput is not null &&
+           System.Text.RegularExpressions.Regex.IsMatch(xpropRootOutput, @"^\s*_NET_ACTIVE_WINDOW\(WINDOW\): window id # (0x)?0\s*(,|\r?$)", System.Text.RegularExpressions.RegexOptions.Multiline);
 
     /// <summary>
     /// True when the <c>xprop -id … _NET_WM_STATE</c> output lists

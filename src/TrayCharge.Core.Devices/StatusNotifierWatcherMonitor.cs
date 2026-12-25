@@ -50,7 +50,7 @@ public sealed class WatcherRestartDetector
 
 /// <summary>
 /// Linux tray-recovery watchdog: polls whether the StatusNotifierWatcher service
-/// (owned by the desktop panel/shell) still exists on the system bus. When the
+/// (owned by the desktop panel/shell) still exists on the session bus. When the
 /// panel restarts, every exported StatusNotifierItem is lost, so <see cref="WatcherRestarted"/>
 /// lets the app re-export its tray icons. Mirrors the Windows ShellWatcher pattern.
 /// Only meaningful on Linux; Start() is a no-op elsewhere.
@@ -58,7 +58,6 @@ public sealed class WatcherRestartDetector
 public sealed class StatusNotifierWatcherMonitor : IDisposable
 {
     private const string WatcherServiceName = "org.kde.StatusNotifierWatcher";
-    private const string DefaultSystemBusAddress = "unix:path=/run/dbus/system_bus_socket";
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan ReconnectDelay = TimeSpan.FromSeconds(15);
 
@@ -81,9 +80,10 @@ public sealed class StatusNotifierWatcherMonitor : IDisposable
         {
             try
             {
-                var address = Environment.GetEnvironmentVariable("DBUS_SYSTEM_BUS_ADDRESS");
-                if (string.IsNullOrWhiteSpace(address)) address = DefaultSystemBusAddress;
-                using var connection = new Tmds.DBus.Protocol.DBusConnection(address);
+                // Tray hosts live on the per-user session bus, never on the system bus.
+                var address = Tmds.DBus.Protocol.Address.Session;
+                if (string.IsNullOrWhiteSpace(address)) return;
+                using var connection = new Tmds.DBus.Protocol.Connection(address);
                 await connection.ConnectAsync().ConfigureAwait(false);
 
                 while (!ct.IsCancellationRequested)
@@ -109,7 +109,7 @@ public sealed class StatusNotifierWatcherMonitor : IDisposable
     }
 
     // Not async: the pooled MessageWriter/MessageBuffer are ref structs and cannot span an await.
-    private static Task<bool?> NameHasOwnerAsync(Tmds.DBus.Protocol.DBusConnection connection, string name)
+    private static Task<bool?> NameHasOwnerAsync(Tmds.DBus.Protocol.Connection connection, string name)
     {
         var writer = connection.GetMessageWriter();
         writer.WriteMethodCallHeader(
@@ -127,6 +127,7 @@ public sealed class StatusNotifierWatcherMonitor : IDisposable
     public void Dispose()
     {
         _cts?.Cancel();
+        _cts?.Dispose();
         _cts = null;
     }
 }

@@ -31,6 +31,13 @@ public sealed class DeviceSettings
     public string? CustomIconPath { get; set; }
     public string? CategoryOverride { get; set; }
     public int? LowThreshold { get; set; }
+    /// <summary>When true this device never raises alerts (low, charged, drain, stuck reading).</summary>
+    public bool MuteAlerts { get; set; }
+
+    /// <summary>True when nothing is set, so there is no need to store the entry.</summary>
+    [JsonIgnore]
+    public bool IsDefault => string.IsNullOrWhiteSpace(Alias) && !Hidden && CustomIconPath is null &&
+                             CategoryOverride is null && LowThreshold is null && !MuteAlerts;
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
@@ -52,7 +59,7 @@ public enum IconStyle
     Ring,
     Numeric,
     SilhouetteBar,
-    /// <summary>Blocky filled rounded-rect tile with the percentage inside (see "main example 3").</summary>
+    /// <summary>Blocky filled rounded-rect tile with the percentage inside.</summary>
     Badge,
     /// <summary>Device silhouette above the percentage, both tinted by state ("one icon per device").</summary>
     SilhouetteNumeric,
@@ -114,9 +121,15 @@ public sealed class AppearanceConfig
     public bool AnimateCharging { get; set; } = true;
     /// <summary>Style used for auto-generated groups (one icon per device) when the user has not saved explicit groups.</summary>
     public IconStyle DefaultStyle { get; set; } = IconStyle.SolidBar;
+    /// <summary>Percentage visibility for auto-generated icons (explicit groups carry their own setting).</summary>
+    public bool DefaultShowPercent { get; set; } = true;
+    /// <summary>Device-shaped glyphs for auto-generated icons (explicit groups carry their own setting).</summary>
+    public bool DefaultUseDeviceIcon { get; set; }
+    /// <summary>With user-defined groups: also show an automatic icon for each device that is in none of them.</summary>
+    public bool ShowUngroupedDevices { get; set; }
     public string PresetName { get; set; } = "Blocky Industrial";
     /// <summary>Id of the active theme (built-in or custom). Null when the user hand-edited settings ("Custom").</summary>
-    public string? ThemeId { get; set; }
+    public string? ThemeId { get; set; } = ThemeLibrary.DefaultThemeId;
     public DynamicRulesConfig Rules { get; set; } = new();
 }
 
@@ -156,6 +169,8 @@ public sealed class AlertsConfig
     public bool Sound { get; set; } = true;
     public QuietHoursConfig QuietHours { get; set; } = new();
     public bool SuppressInFullscreen { get; set; } = true;
+    /// <summary>Notify once when a charging device reaches this level; 0 disables the notification.</summary>
+    public int ChargedNotifyPct { get; set; }
     public int OverchargeReminderMinutes { get; set; } = 120;
     public int DrainPctIn5Min { get; set; } = 20;
     public int StuckReadingHours { get; set; } = 12;

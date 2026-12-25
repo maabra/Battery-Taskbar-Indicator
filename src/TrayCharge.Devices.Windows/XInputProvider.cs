@@ -58,9 +58,9 @@ public sealed class XInputProvider : IDeviceProvider
                 {
                     if (info.BatteryType == BatteryTypeWired)
                     {
+                        // No battery level exists on a cable, and many 2.4 GHz dongles claim to be
+                        // wired too, so the level stays unknown instead of a made-up 100 %.
                         isWired = true;
-                        pct = 100;
-                        charging = ChargingState.Charging;
                     }
                     else if (info.BatteryType != BatteryTypeDisconnected)
                     {
@@ -90,6 +90,8 @@ public sealed class XInputProvider : IDeviceProvider
                     ConnectionType = isWired ? ConnectionType.UsbWired : ConnectionType.HidWireless24Ghz,
                     LastSeen = now,
                     IsConnected = true,
+                    // XInput only knows four steps: empty, low, medium, full.
+                    IsCoarseLevel = pct.HasValue,
                     Source = Name
                 });
             }

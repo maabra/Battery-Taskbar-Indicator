@@ -11,6 +11,9 @@ public static partial class ConfigRepairer
     [GeneratedRegex("^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$")]
     private static partial Regex HexColorRegex();
 
+    /// <summary>The roundest built-in theme uses 8.</summary>
+    public const int MaxCornerRadius = 12;
+
     public static List<string> Repair(
         AppConfig config,
         Func<string, bool>? fileExists = null,
@@ -50,10 +53,11 @@ public static partial class ConfigRepairer
         // Appearance clamping & color checks
         var a = config.Appearance;
         ClampDouble(a.TintOpacity, 0.0, 1.0, v => a.TintOpacity = v, "appearance.tintOpacity", repairs);
+        if (string.IsNullOrWhiteSpace(a.PresetName)) a.PresetName = ThemeLibrary.EditedName;
         ClampDouble(a.StateOpacity, 0.1, 1.0, v => a.StateOpacity = v, "appearance.stateOpacity", repairs);
         ClampInt(a.Padding, 0, 8, v => a.Padding = v, "appearance.padding", repairs);
         ClampInt(a.OffsetX, -8, 8, v => a.OffsetX = v, "appearance.offsetX", repairs);
-        ClampInt(a.CornerRadius, 0, 4, v => a.CornerRadius = v, "appearance.cornerRadius", repairs);
+        ClampInt(a.CornerRadius, 0, MaxCornerRadius, v => a.CornerRadius = v, "appearance.cornerRadius", repairs);
         ClampDouble(a.StrokeWidth, 0.0, 3.0, v => a.StrokeWidth = v, "appearance.strokeWidth", repairs);
         ClampDouble(a.GlowStrength, 0.0, 1.0, v => a.GlowStrength = v, "appearance.glowStrength", repairs);
         ClampInt(a.FontWeight, 100, 900, v => a.FontWeight = v, "appearance.fontWeight", repairs);
@@ -103,6 +107,8 @@ public static partial class ConfigRepairer
             repairs.Add($"Auto-repaired: alert thresholds reordered to {al.Warning}% / {al.Critical}% / {al.Emergency}%.");
         }
         ClampInt(al.OverchargeReminderMinutes, 0, 1440, v => al.OverchargeReminderMinutes = v, "alerts.overchargeReminderMinutes", repairs);
+        if (al.ChargedNotifyPct != 0)
+            ClampInt(al.ChargedNotifyPct, 50, 100, v => al.ChargedNotifyPct = v, "alerts.chargedNotifyPct", repairs);
         ClampInt(al.DrainPctIn5Min, 5, 90, v => al.DrainPctIn5Min = v, "alerts.drainPctIn5Min", repairs);
         ClampInt(al.StuckReadingHours, 1, 72, v => al.StuckReadingHours = v, "alerts.stuckReadingHours", repairs);
 
@@ -118,9 +124,10 @@ public static partial class ConfigRepairer
         }
 
         // Device icon checks & threshold clamping
+        foreach (var id in config.Devices.Where(kv => kv.Value is null).Select(kv => kv.Key).ToList())
+            config.Devices.Remove(id);
         foreach (var (id, ds) in config.Devices)
         {
-            if (ds is null) continue;
             if (!string.IsNullOrWhiteSpace(ds.CustomIconPath) && !fileExists(ds.CustomIconPath))
             {
                 var label = string.IsNullOrWhiteSpace(ds.Alias) ? id : ds.Alias;
