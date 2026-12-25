@@ -6,6 +6,16 @@ namespace TrayCharge.Core.Tray;
 
 public sealed class IconRenderer
 {
+    // The bands of the state colors. They describe the level, so they don't move with the alert settings.
+    private const int FullFromPct = 85;
+    private const int LowUpToPct = 25;
+    private const int CriticalUpToPct = 10;
+
+    /// <summary>True when an icon with this look has room for the number, so that hiding it changes something.</summary>
+    public static bool ShowsNumber(GroupLayout layout, IconStyle style)
+        => layout is GroupLayout.Single or GroupLayout.Carousel &&
+           style is IconStyle.Numeric or IconStyle.Badge or IconStyle.SilhouetteNumeric or IconStyle.TaskbarMinimal;
+
     public byte[] RenderPng(
         TrayGroup group,
         IReadOnlyList<Device> devices,
@@ -61,7 +71,8 @@ public sealed class IconRenderer
         if (customIcon is not null && (group.Layout == GroupLayout.Single || devices.Count == 1))
         {
             var iconRect = new SKRect(rect.Left, rect.Top, rect.Right, rect.Top + rect.Height * 0.72f);
-            canvas.DrawBitmap(customIcon, iconRect, new SKPaint { FilterQuality = SKFilterQuality.High });
+            using var iconPaint = new SKPaint { FilterQuality = SKFilterQuality.High };
+            canvas.DrawBitmap(customIcon, iconRect, iconPaint);
             var barRect = new SKRect(rect.Left, rect.Bottom - Math.Max(3f, rect.Height * 0.22f), rect.Right, rect.Bottom);
             DrawHorizontalBar(canvas, barRect, devices[0], a, trackColor, aa, pulsePhase);
             return bmp;
@@ -540,11 +551,6 @@ public sealed class IconRenderer
             IconLibrary.DrawBolt(canvas, new SKRect(rect.Right - rect.Width * 0.42f, rect.Bottom - rect.Height * 0.5f, rect.Right - rect.Width * 0.02f, rect.Bottom - rect.Height * 0.06f), color, aa);
     }
 
-    /// <summary>
-    /// Draws <paramref name="text"/> centered in <paramref name="area"/>, shrinking the font until it fits.
-    /// <paramref name="outlineWidth"/> overrides the global font outline (0 disables it), useful for
-    /// text drawn on top of solid fills where an outline would hurt legibility.
-    /// </summary>
     /// <summary>Windows 11 system-tray battery: bold rounded outline with a level-tinted fill,
     /// filled terminal nub, bolt overlay while charging, X when the level is unknown.</summary>
     private static void DrawWin11(SKCanvas canvas, SKRect rect, Device d, AppearanceConfig a, SKColor fg, bool aa, double pulse)
@@ -589,6 +595,11 @@ public sealed class IconRenderer
             IconLibrary.DrawBolt(canvas, body, fg, aa);
     }
 
+    /// <summary>
+    /// Draws <paramref name="text"/> centered in <paramref name="area"/>, shrinking the font until it fits.
+    /// <paramref name="outlineWidth"/> overrides the global font outline (0 disables it), useful for
+    /// text drawn on top of solid fills where an outline would hurt legibility.
+    /// </summary>
     private static void DrawFittedText(SKCanvas canvas, string text, SKRect area, SKColor color, AppearanceConfig a, bool aa, double outlineWidth = -1, SKColor? outlineColor = null)
     {
         var fontWeight = (SKFontStyleWeight)Math.Clamp(a.FontWeight, 100, 900);
@@ -682,11 +693,11 @@ public sealed class IconRenderer
             c = ParseColor(a.StateColors.Charging, new SKColor(0, 229, 255));
         else if (a.StateColors.UseLevelRamp)
             c = RampColor(d.BatteryPct.Value, a);
-        else if (d.ChargingState == ChargingState.Full || d.BatteryPct.Value >= 85)
+        else if (d.ChargingState == ChargingState.Full || d.BatteryPct.Value >= FullFromPct)
             c = ParseColor(a.StateColors.Full, new SKColor(61, 220, 132));
-        else if (d.BatteryPct.Value <= 10)
+        else if (d.BatteryPct.Value <= CriticalUpToPct)
             c = ParseColor(a.StateColors.Critical, new SKColor(255, 77, 79));
-        else if (d.BatteryPct.Value <= 25)
+        else if (d.BatteryPct.Value <= LowUpToPct)
             c = ParseColor(a.StateColors.Low, new SKColor(255, 176, 32));
         else
             c = ParseColor(a.StateColors.Normal, new SKColor(61, 165, 255));

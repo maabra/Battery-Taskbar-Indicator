@@ -17,7 +17,23 @@ public static class TooltipBuilder
 {
     public const int WindowsMaxLength = 127;
 
-    public static string Build(IReadOnlyList<Device> devices, string? prefix = null)
+    /// <summary>
+    /// One line per device. <paramref name="detail"/> can add a short extra such as the time left.
+    /// When the text does not fit, the details go first, then whole devices ("+2 more").
+    /// </summary>
+    public static string Build(IReadOnlyList<Device> devices, string? prefix = null, Func<Device, string?>? detail = null, int maxLength = WindowsMaxLength)
+    {
+        var text = string.Join("\n", Lines(devices, prefix, detail));
+        if (text.Length <= maxLength) return text;
+
+        var lines = Lines(devices, prefix, detail: null);
+        text = string.Join("\n", lines);
+        for (var kept = lines.Count - 1; text.Length > maxLength && kept > 0; kept--)
+            text = string.Join("\n", lines.Take(kept)) + $"\n+{lines.Count - kept} more";
+        return text.Length <= maxLength ? text : text[..(maxLength - 1)] + "…";
+    }
+
+    private static List<string> Lines(IReadOnlyList<Device> devices, string? prefix, Func<Device, string?>? detail)
     {
         var lines = new List<string>();
         if (!string.IsNullOrWhiteSpace(prefix))
@@ -37,12 +53,9 @@ public static class TooltipBuilder
                 ChargingState.Full => " full",
                 _ => ""
             };
-            lines.Add($"{d.DisplayName} {pct}{state}");
+            var extra = detail?.Invoke(d);
+            lines.Add($"{d.DisplayName} {pct}{state}{(string.IsNullOrEmpty(extra) ? "" : $", {extra}")}");
         }
-
-        var text = string.Join("\n", lines);
-        if (text.Length > WindowsMaxLength)
-            text = text[..(WindowsMaxLength - 1)] + "…";
-        return text;
+        return lines;
     }
 }

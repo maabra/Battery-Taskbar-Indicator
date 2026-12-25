@@ -10,6 +10,8 @@ public sealed class DeviceManager : IDisposable
     private readonly Dictionary<string, WorkerState> _workers = new(StringComparer.Ordinal);
     private readonly object _lock = new();
 
+    private const int MaxFailuresBeforeDrop = 3;
+
     private CancellationTokenSource? _masterCts;
     private Task? _watchdogTask;
     private volatile bool _paused;
@@ -100,7 +102,9 @@ public sealed class DeviceManager : IDisposable
     public void OnSystemWake()
     {
         _log.Info("DeviceManager", "System wake detected; resetting all providers and refreshing.");
-        foreach (var p in _providers)
+        IDeviceProvider[] providers;
+        lock (_lock) providers = [.. _providers];
+        foreach (var p in providers)
         {
             try { p.Reset(); }
             catch (Exception ex) { _log.Warn(p.Name, $"Reset failed on wake: {ex.Message}"); }
@@ -110,6 +114,7 @@ public sealed class DeviceManager : IDisposable
 
     public void SetProvidersEnabled(IDeviceProvider provider, bool enabled)
     {
+        IReadOnlyList<Device>? changed = null;
         lock (_lock)
         {
             if (enabled)
@@ -126,10 +131,14 @@ public sealed class DeviceManager : IDisposable
             {
                 if (_workers.Remove(provider.Name, out var w))
                     w.Cancel();
-                _providerSnapshots.Remove(provider.Name);
-                RebuildMergedDevicesLocked();
+                if (!_providerSnapshots.Remove(provider.Name, out var removed)) return;
+
+                // Turned off on purpose: its devices go away now instead of lingering as offline.
+                foreach (var d in removed) _devices.Remove(d.Id);
+                changed = RebuildMergedDevicesLocked();
             }
         }
+        if (changed is not null) RaiseDevicesChanged(changed);
     }
 
     /// <summary>
@@ -194,6 +203,7 @@ public sealed class DeviceManager : IDisposable
                     var list = await provider.PollAsync(pollCts.Token).ConfigureAwait(false);
                     state.LastCompleted = _clock();
                     state.IsPolling = false;
+                    state.ConsecutiveFailures = 0;
 
                     if (list.Count != state.LastCount)
                     {
@@ -204,11 +214,12 @@ public sealed class DeviceManager : IDisposable
                     IReadOnlyList<Device> merged;
                     lock (_lock)
                     {
+                        if (ct.IsCancellationRequested) break; // disabled or replaced while polling
                         _providerSnapshots[provider.Name] = list.ToList();
                         merged = RebuildMergedDevicesLocked();
                     }
 
-                    DevicesChanged?.Invoke(merged);
+                    RaiseDevicesChanged(merged);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -218,7 +229,22 @@ public sealed class DeviceManager : IDisposable
                 {
                     state.IsPolling = false;
                     state.LastCompleted = _clock();
-                    _log.Warn(provider.Name, $"Worker poll failed: {ex.Message}");
+                    state.ConsecutiveFailures++;
+                    if (state.ConsecutiveFailures <= MaxFailuresBeforeDrop)
+                        _log.Warn(provider.Name, $"Worker poll failed: {ex.Message}");
+
+                    // One failed poll keeps the last reading; a provider that keeps failing must
+                    // not present an old level as current.
+                    if (state.ConsecutiveFailures == MaxFailuresBeforeDrop)
+                    {
+                        IReadOnlyList<Device> remaining;
+                        lock (_lock)
+                        {
+                            _providerSnapshots.Remove(provider.Name);
+                            remaining = RebuildMergedDevicesLocked();
+                        }
+                        RaiseDevicesChanged(remaining);
+                    }
                 }
             }
             else
@@ -264,7 +290,7 @@ public sealed class DeviceManager : IDisposable
                 if (_devices.Count != beforeCount)
                 {
                     var snap = GetDevicesUnsafe();
-                    _ = Task.Run(() => DevicesChanged?.Invoke(snap));
+                    _ = Task.Run(() => RaiseDevicesChanged(snap));
                 }
 
                 foreach (var w in _workers.Values)
@@ -312,8 +338,10 @@ public sealed class DeviceManager : IDisposable
     private IReadOnlyList<Device> RebuildMergedDevicesLocked()
     {
         var now = _clock();
-        var seenIds = new HashSet<string>(StringComparer.Ordinal);
-        // nameKey -> (first provider that claimed it, device Id).
+        var liveIds = new HashSet<string>(StringComparer.Ordinal);
+        var duplicateIds = new HashSet<string>(StringComparer.Ordinal);
+        // Device name -> (first provider that claimed it, device Id). The category is not part
+        // of the key: providers guess it with different quality for the same physical device.
         var nameOwners = new Dictionary<string, (string Provider, string Id)>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var provider in _providers)
@@ -321,41 +349,39 @@ public sealed class DeviceManager : IDisposable
             if (!_providerSnapshots.TryGetValue(provider.Name, out var list)) continue;
             foreach (var d in list)
             {
-                if (!seenIds.Add(d.Id)) continue;
-                var nameKey = $"{d.Category}:{d.Name}";
-
-                if (nameOwners.TryGetValue(nameKey, out var owner))
+                if (liveIds.Contains(d.Id))
                 {
-                    if (owner.Provider == provider.Name)
-                    {
-                        // Same provider reported two same-named devices (e.g. two
-                        // identical pads): keep both, they have distinct Ids.
-                        _devices[d.Id] = d with { IsConnected = true, LastSeen = now };
-                        continue;
-                    }
-
-                    // Cross-provider duplicate (same physical device seen by two
-                    // providers): keep the first Id for settings stability, but
-                    // prefer a reading that actually carries battery data — e.g.
-                    // XInput without battery info upgraded by Gaming.Input's report.
-                    if (_devices.TryGetValue(owner.Id, out var first) &&
-                        first.BatteryPct is null && d.BatteryPct.HasValue)
-                    {
-                        _devices[owner.Id] = d with { Id = owner.Id, IsConnected = true, LastSeen = now };
-                    }
-
+                    // Same Id from a second provider: only fill gaps.
+                    if (_devices.TryGetValue(d.Id, out var known)) _devices[d.Id] = FillGaps(known, d, now);
                     continue;
                 }
 
-                nameOwners[nameKey] = (provider.Name, d.Id);
+                var nameKey = d.Name.Trim();
+                if (nameOwners.TryGetValue(nameKey, out var owner) && owner.Provider != provider.Name)
+                {
+                    // Cross-provider duplicate (same physical device seen by two providers):
+                    // keep the first Id for settings stability and merge the better data in.
+                    if (_devices.TryGetValue(owner.Id, out var first)) _devices[owner.Id] = FillGaps(first, d, now);
+                    duplicateIds.Add(d.Id);
+                    continue;
+                }
+
+                // Two same-named devices from one provider (identical pads) keep distinct Ids.
+                nameOwners.TryAdd(nameKey, (provider.Name, d.Id));
+                liveIds.Add(d.Id);
                 _devices[d.Id] = d with { IsConnected = true, LastSeen = now };
             }
         }
 
+        // A lower-priority provider may have answered first and registered the device under its
+        // own Id; drop that entry now that the preferred provider owns the device.
+        foreach (var id in duplicateIds)
+            if (!liveIds.Contains(id)) _devices.Remove(id);
+
         // Mark devices missing from all active snapshots as disconnected (stale retention)
         foreach (var key in _devices.Keys.ToList())
         {
-            if (!seenIds.Contains(key))
+            if (!liveIds.Contains(key))
             {
                 var existing = _devices[key];
                 if (existing.IsConnected)
@@ -367,6 +393,34 @@ public sealed class DeviceManager : IDisposable
 
         PruneStaleLocked(now);
         return GetDevicesUnsafe();
+    }
+
+    /// <summary>
+    /// Merges a second provider's view of the same device. A reading that carries a level
+    /// replaces one that does not (e.g. XInput without battery info); otherwise only the
+    /// fields the first provider could not determine are taken over.
+    /// </summary>
+    private static Device FillGaps(Device first, Device other, DateTimeOffset now)
+    {
+        if (first.BatteryPct is null && other.BatteryPct.HasValue)
+        {
+            return other with
+            {
+                Id = first.Id,
+                Category = other.Category == DeviceCategory.Other ? first.Category : other.Category,
+                IsConnected = true,
+                LastSeen = now
+            };
+        }
+
+        return first with
+        {
+            Category = first.Category == DeviceCategory.Other ? other.Category : first.Category,
+            ChargingState = first.ChargingState == ChargingState.Unknown ? other.ChargingState : first.ChargingState,
+            TimeRemaining = first.TimeRemaining ?? other.TimeRemaining,
+            VoltageMv = first.VoltageMv ?? other.VoltageMv,
+            Rssi = first.Rssi ?? other.Rssi
+        };
     }
 
     private void PruneStaleLocked(DateTimeOffset now)
@@ -388,6 +442,14 @@ public sealed class DeviceManager : IDisposable
             .ThenBy(d => d.DisplayName, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
+    /// <summary>A failing subscriber must not be mistaken for a failing provider.</summary>
+    private void RaiseDevicesChanged(IReadOnlyList<Device> devices)
+    {
+        if (_disposed) return;
+        try { DevicesChanged?.Invoke(devices); }
+        catch (Exception ex) { _log.Error("DeviceManager", $"Device update handler failed: {ex}"); }
+    }
+
     private void OnHotplugHint()
     {
         _log.Info("DeviceManager", "Hotplug event received; triggering immediate refresh.");
@@ -398,8 +460,13 @@ public sealed class DeviceManager : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        foreach (var p in _providers) p.HotplugHint -= OnHotplugHint;
-        _masterCts?.Cancel();
+        _masterCts?.Cancel(); // stop the polls before their providers go away
+        foreach (var p in _providers)
+        {
+            p.HotplugHint -= OnHotplugHint;
+            try { (p as IDisposable)?.Dispose(); }
+            catch (Exception ex) { _log.Warn(p.Name, $"Dispose failed: {ex.Message}"); }
+        }
         lock (_lock)
         {
             foreach (var w in _workers.Values) w.Cancel();
@@ -417,6 +484,7 @@ public sealed class DeviceManager : IDisposable
         public DateTimeOffset LastCompleted { get; set; }
         public volatile bool IsPolling;
         public int LastCount = -1;
+        public int ConsecutiveFailures;
 
         private readonly SemaphoreSlim _wakeSignal = new(0, 1);
 

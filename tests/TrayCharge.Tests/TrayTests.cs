@@ -137,6 +137,10 @@ public sealed class TrayTests
             .ToList();
         var tip = TooltipBuilder.Build(many);
         Assert.True(tip.Length <= TooltipBuilder.WindowsMaxLength);
+        Assert.EndsWith("more", tip);
+
+        var two = TooltipBuilder.Build(many.Take(2).ToList(), detail: _ => "about 3 h left");
+        Assert.Equal("Super Long Peripheral Device Name 1 50%, about 3 h left\nSuper Long Peripheral Device Name 2 50%, about 3 h left", two);
     }
 
     [Fact]

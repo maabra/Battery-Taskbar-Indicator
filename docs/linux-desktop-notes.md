@@ -29,9 +29,8 @@ the `NameOwnerChanged` transition and re-registers every exported tray item auto
 - `_NET_ACTIVE_WINDOW` from the root window, then
 - `_NET_WM_STATE` of the active window (`_NET_WM_STATE_FULLSCREEN`, `_NET_WM_STATE_MAXIMIZED_HORZ/VERT`).
 
-This powers the existing *Appearance → Rules* options (`HideIconsInFullscreen`,
-`DimInFullscreen`) and alert suppression in fullscreen (`SuppressInFullscreen`), matching
-the Windows behavior.
+This powers *Appearance → Adapt to the desktop* and the option to hold back alerts in
+fullscreen under *Alerts & history*, matching the Windows behavior.
 
 Requirements and limits:
 
@@ -64,19 +63,42 @@ desktop's global appearance settings.
 
 ## Battery sources
 
-Priority order (first available wins per device type):
+All sources are read. When several of them see the same device, it is listed once:
 
-1. **Direct UPower D-Bus** (`org.freedesktop.UPower`) — no external tools required.
-2. **`upower --dump`** — for systems where the direct session/system bus lookup is restricted.
-3. **sysfs** (`/sys/class/power_supply/BAT*`) — last-resort fallback for internal batteries.
+1. **sysfs** (`/sys/class/power_supply/BAT*`) — internal batteries.
+2. **Direct UPower D-Bus** (`org.freedesktop.UPower` on the system bus) — no external tools required.
+3. **`upower --dump`** — for systems where the direct system bus lookup is restricted.
 4. **BlueZ `org.bluez.Battery1`** via `busctl` — Bluetooth peripherals (mice, keyboards,
    headsets) that report battery over GATT.
 
-udev rules for raw HID access (optional, used by vendor protocols) live in
-`packaging/linux/99-traycharge.rules`.
+5. **hidraw** (`/dev/hidraw*`) — wireless receivers that only answer the vendor's own battery
+   query. Needs the rule below.
+6. **HeadsetControl** — when it is installed.
+
+`TrayCharge.App --list` prints what these sources find.
+
+### Raw HID access
+
+By default only root may open `/dev/hidraw*`. The rule file gives the logged-in user access to
+the receivers that TrayCharge knows, and to no other devices. It is in the Linux download and in
+`packaging/linux/`:
+
+```
+sudo cp 70-traycharge.rules /etc/udev/rules.d/
+sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hidraw
+```
+
+If you installed the older `99-traycharge.rules`, delete it. Its name sorts after the system
+rule that grants the access, so it had no effect.
+
+TrayCharge opens a receiver only for a battery query and stops asking for a while when it does
+not answer.
 
 ## Known gaps (validated as "works on paper", pending native-hardware checks)
 
+- The receiver protocols have only been tested against recorded and constructed messages, not
+  against real receivers.
+- UPower has been tested against a simulated UPower service, not a real one.
 - BlueZ Battery1 discovery has only been tested against `busctl` output fixtures.
 - Fullscreen detection has not been exercised on a real Wayland session (by design it
   reports *unknown* there).

@@ -66,6 +66,26 @@ public sealed class DeviceManagerTests
     }
 
     [Fact]
+    public async Task SameDeviceFromTwoProviders_IsMerged_RegardlessOfGuessedCategory()
+    {
+        var a = new FakeProvider("A");
+        var b = new FakeProvider("B");
+        using var mgr = new DeviceManager([a, b], new DiagnosticsLog());
+        b.OnPoll = _ => Task.FromResult<IReadOnlyList<Device>>(
+            [new Device { Id = "b1", Name = "MX Master 3", Category = DeviceCategory.Mouse, BatteryPct = 60, VoltageMv = 3900 }]);
+
+        await mgr.PollAllOnceAsync();
+        Assert.Equal("b1", Assert.Single(mgr.GetDevices()).Id);
+
+        // The preferred provider answers later: no ghost of the first entry may remain.
+        a.OnPoll = _ => Task.FromResult<IReadOnlyList<Device>>(
+            [new Device { Id = "a1", Name = "MX Master 3", Category = DeviceCategory.Other }]);
+        await mgr.PollAllOnceAsync();
+        var merged = Assert.Single(mgr.GetDevices());
+        Assert.Equal(("a1", 60, DeviceCategory.Mouse), (merged.Id, merged.BatteryPct, merged.Category));
+    }
+
+    [Fact]
     public async Task Watchdog_RestartsHungProvider()
     {
         var provider = new FakeProvider("HungFake");

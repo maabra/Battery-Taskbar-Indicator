@@ -4,10 +4,15 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   tests:
@@ -46,7 +51,12 @@ jobs:
         with:
           dotnet-version: 10.0.x
       - name: Publish self-contained app
-        run: dotnet publish src/TrayCharge.App/TrayCharge.App.csproj -c Release -r ${{ matrix.rid }} --self-contained true -o publish
+        shell: bash
+        run: |
+          # A tag such as v0.2.0 becomes the version of the app; other builds use Directory.Build.props.
+          version=()
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then version=("-p:Version=${GITHUB_REF_NAME#v}"); fi
+          dotnet publish src/TrayCharge.App/TrayCharge.App.csproj -c Release -r ${{ matrix.rid }} --self-contained true -o publish ${version[@]+"${version[@]}"}
       - name: Create Windows download
         if: matrix.format == 'zip' && runner.os == 'Windows'
         shell: pwsh
@@ -67,7 +77,11 @@ jobs:
 
           Extract this archive, then run ./TrayCharge.App from a desktop session
           with system tray support. Settings are stored in your user profile.
+
+          70-traycharge.rules lets TrayCharge read the battery of some wireless
+          receivers. The file explains how to install it.
           EOF
+          cp packaging/linux/70-traycharge.rules publish/
           tar -czf TrayCharge-${{ matrix.rid }}.tar.gz -C publish .
       - name: Create macOS app bundle archive
         if: matrix.format == 'app-tar.gz'
@@ -76,7 +90,9 @@ jobs:
           bundle="$RUNNER_TEMP/TrayCharge.app"
           mkdir -p "$bundle/Contents/MacOS"
           cp -R publish/. "$bundle/Contents/MacOS/"
-          cat > "$bundle/Contents/Info.plist" <<'EOF'
+          version="$(sed -n 's:.*<Version[^>]*>\(.*\)</Version>.*:\1:p' Directory.Build.props)"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then version="${GITHUB_REF_NAME#v}"; fi
+          cat > "$bundle/Contents/Info.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0"><dict>
@@ -85,7 +101,8 @@ jobs:
             <key>CFBundleIdentifier</key><string>com.traycharge.app</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>CFBundleExecutable</key><string>TrayCharge.App</string>
-            <key>CFBundleVersion</key><string>1</string>
+            <key>CFBundleShortVersionString</key><string>$version</string>
+            <key>CFBundleVersion</key><string>$version</string>
             <key>LSUIElement</key><true/>
           </dict></plist>
           EOF

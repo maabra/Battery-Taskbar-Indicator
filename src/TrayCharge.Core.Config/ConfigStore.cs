@@ -25,7 +25,12 @@ public sealed class ConfigStore
 
     private readonly AppPaths _paths;
     private readonly SemaphoreSlim _saveLock = new(1, 1);
+    private readonly object _pendingLock = new();
     private CancellationTokenSource? _debounceCts;
+    private string? _pendingJson;
+
+    /// <summary>Raised when a debounced save could not be written, with the reason. The next save or flush tries again.</summary>
+    public event Action<string>? SaveFailed;
 
     public ConfigStore(AppPaths paths)
     {
@@ -109,9 +114,16 @@ public sealed class ConfigStore
 
     public async Task SaveAsync(AppConfig config, int debounceMs = 500, CancellationToken ct = default)
     {
-        _debounceCts?.Cancel();
-        var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        _debounceCts = cts;
+        // Serialize on the caller's thread: the config is mutated by the UI, so reading
+        // it later from the thread pool could observe a half-applied edit.
+        var snapshot = JsonSerializer.Serialize(config, JsonOptions);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        lock (_pendingLock)
+        {
+            _debounceCts?.Cancel();
+            _debounceCts = cts;
+            _pendingJson = snapshot;
+        }
 
         try
         {
@@ -120,19 +132,60 @@ public sealed class ConfigStore
         }
         catch (OperationCanceledException)
         {
-            return;
+            return; // superseded by a newer save (or flushed)
+        }
+        finally
+        {
+            lock (_pendingLock)
+            {
+                if (ReferenceEquals(_debounceCts, cts)) _debounceCts = null;
+            }
         }
 
-        var snapshot = JsonSerializer.Serialize(config, JsonOptions);
-        await _saveLock.WaitAsync(ct).ConfigureAwait(false);
+        FlushPending();
+    }
+
+    /// <summary>
+    /// Writes a debounced save that has not reached the disk yet. Call before the
+    /// process exits, otherwise edits made in the last moments would be lost.
+    /// </summary>
+    public void Flush()
+    {
+        lock (_pendingLock)
+        {
+            _debounceCts?.Cancel();
+            _debounceCts = null;
+        }
+        FlushPending();
+    }
+
+    private void FlushPending()
+    {
+        string? failure = null;
+        _saveLock.Wait();
         try
         {
-            SaveJsonCore(snapshot);
+            string? json;
+            lock (_pendingLock)
+            {
+                json = _pendingJson;
+                _pendingJson = null;
+            }
+            try
+            {
+                if (json is not null) SaveJsonCore(json);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                lock (_pendingLock) _pendingJson ??= json; // unless a newer one is waiting already
+                failure = ex.Message;
+            }
         }
         finally
         {
             _saveLock.Release();
         }
+        if (failure is not null) SaveFailed?.Invoke(failure);
     }
 
     private void SaveCore(AppConfig config)
@@ -144,6 +197,10 @@ public sealed class ConfigStore
     private void SaveJsonCore(string json)
     {
         _paths.EnsureDirectories();
+
+        // An identical file needs no write, and must not push a useful backup out of the rotation.
+        if (File.Exists(_paths.ConfigPath) && File.ReadAllText(_paths.ConfigPath) == json)
+            return;
 
         // Rotate backups: bak.2 -> bak.3, bak.1 -> bak.2, config -> bak.1
         for (var i = BackupCount; i >= 2; i--)

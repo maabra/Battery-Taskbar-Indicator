@@ -10,6 +10,9 @@ public sealed record LogEntry(DateTimeOffset Timestamp, string Level, string Sou
 /// </summary>
 public sealed class DiagnosticsLog
 {
+    /// <summary>The log file is rotated once to *.1 at this size.</summary>
+    public const long MaxFileBytes = 1_024 * 1_024;
+
     private readonly int _capacity;
     private readonly Queue<LogEntry> _entries = new();
     private readonly object _lock = new();
@@ -42,7 +45,9 @@ public sealed class DiagnosticsLog
                 {
                     var dir = Path.GetDirectoryName(_logFilePath);
                     if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                    File.AppendAllText(_logFilePath, entry + Environment.NewLine);
+                    if (File.Exists(_logFilePath) && new FileInfo(_logFilePath).Length >= MaxFileBytes)
+                        File.Move(_logFilePath, _logFilePath + ".1", overwrite: true);
+                    File.AppendAllText(_logFilePath, $"{entry.Timestamp:yyyy-MM-dd} {entry}{Environment.NewLine}");
                 }
                 catch
                 {

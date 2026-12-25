@@ -5,7 +5,6 @@ namespace TrayCharge.Core.Devices;
 
 /// <summary>
 /// macOS IORegistry / pmset battery scanner (implemented, untested on macOS).
-/// TODO(M6): Add CoreBluetooth and GameController framework providers.
 /// </summary>
 public sealed partial class MacIoRegProvider : IDeviceProvider
 {

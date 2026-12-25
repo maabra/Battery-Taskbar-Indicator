@@ -3,6 +3,9 @@
     <TargetFramework>net10.0</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="TrayCharge.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\TrayCharge.Core.Config\TrayCharge.Core.Config.csproj" />
     <ProjectReference Include="..\TrayCharge.Core.Devices\TrayCharge.Core.Devices.csproj" />
   </ItemGroup>

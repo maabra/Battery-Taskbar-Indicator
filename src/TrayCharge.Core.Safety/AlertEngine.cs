@@ -10,7 +10,8 @@ public enum AlertLevel
     Emergency,
     Overcharge,
     AbnormalDrain,
-    StuckReading
+    StuckReading,
+    Charged
 }
 
 public enum AlertDelivery
@@ -64,25 +65,36 @@ public sealed class AlertEngine
         if (device.ChargingState == ChargingState.Charging || device.ChargingState == ChargingState.Full)
         {
             st.FiredStage = null;
+            st.StageWasSubtle = false;
         }
         else
         {
-            // Re-arm when battery rises above threshold + hysteresis
-            if (st.FiredStage == AlertLevel.Warning && pct > warning + HysteresisPct) st.FiredStage = null;
-            if (st.FiredStage == AlertLevel.Critical && pct > critical + HysteresisPct) st.FiredStage = null;
-            if (st.FiredStage == AlertLevel.Emergency && pct > emergency + HysteresisPct) st.FiredStage = null;
+            // An alert that was held back (fullscreen, mute, quiet hours) is delivered properly
+            // once the reason is gone and the battery is still low.
+            if (st.StageWasSubtle && delivery == AlertDelivery.Normal)
+            {
+                st.FiredStage = null;
+                st.StageWasSubtle = false;
+            }
 
+            // Recovering past threshold + hysteresis steps down one stage at a time. Dropping
+            // straight to "not fired" would raise the milder alert while the battery is rising.
+            if (st.FiredStage == AlertLevel.Emergency && pct > emergency + HysteresisPct) st.FiredStage = AlertLevel.Critical;
+            if (st.FiredStage == AlertLevel.Critical && pct > critical + HysteresisPct) st.FiredStage = AlertLevel.Warning;
+            if (st.FiredStage == AlertLevel.Warning && pct > warning + HysteresisPct) st.FiredStage = null;
+
+            var firedBefore = st.FiredStage;
             if (pct <= emergency && st.FiredStage != AlertLevel.Emergency)
             {
                 st.FiredStage = AlertLevel.Emergency;
                 alerts.Add(new Alert(device.Id, device.DisplayName, AlertLevel.Emergency, delivery,
-                    $"{device.DisplayName} is at {pct}% (Emergency).", now));
+                    $"{device.DisplayName} is at {pct}% and about to run out.", now));
             }
             else if (pct <= critical && st.FiredStage is null or AlertLevel.Warning)
             {
                 st.FiredStage = AlertLevel.Critical;
                 alerts.Add(new Alert(device.Id, device.DisplayName, AlertLevel.Critical, delivery,
-                    $"{device.DisplayName} is at {pct}% (Critical).", now));
+                    $"{device.DisplayName} is at {pct}%. Charge it soon.", now));
             }
             else if (pct <= warning && st.FiredStage is null)
             {
@@ -90,6 +102,29 @@ public sealed class AlertEngine
                 alerts.Add(new Alert(device.Id, device.DisplayName, AlertLevel.Warning, delivery,
                     $"{device.DisplayName} is low ({pct}%).", now));
             }
+
+            if (st.FiredStage != firedBefore && delivery == AlertDelivery.Subtle)
+                st.StageWasSubtle = true;
+        }
+
+        // Charged notification: only after the device was seen charging below the target,
+        // so starting the app next to an already full device stays quiet.
+        if (cfg.ChargedNotifyPct > 0 && device.ChargingState is ChargingState.Charging or ChargingState.Full)
+        {
+            if (pct < cfg.ChargedNotifyPct)
+            {
+                st.ChargingBelowTarget = true;
+            }
+            else if (st.ChargingBelowTarget)
+            {
+                st.ChargingBelowTarget = false;
+                alerts.Add(new Alert(device.Id, device.DisplayName, AlertLevel.Charged, delivery,
+                    $"{device.DisplayName} has charged to {pct}%.", now));
+            }
+        }
+        else
+        {
+            st.ChargingBelowTarget = false;
         }
 
         // Overcharge reminder
@@ -114,7 +149,8 @@ public sealed class AlertEngine
         st.Samples.Add((now, pct));
         var windowStart = now.AddMinutes(-5);
         st.Samples.RemoveAll(s => s.Time < windowStart);
-        if (st.Samples.Count >= 2 && device.ChargingState != ChargingState.Charging)
+        // Coarse readings (four-step gamepad levels) jump by tens of percent between steps.
+        if (st.Samples.Count >= 2 && !device.IsCoarseLevel && device.ChargingState != ChargingState.Charging)
         {
             var maxRecent = st.Samples.Max(s => s.Pct);
             var drop = maxRecent - pct;
@@ -127,7 +163,7 @@ public sealed class AlertEngine
         }
 
         // Stuck reading detection (same % while discharging for N hours)
-        if (device.ChargingState == ChargingState.Discharging)
+        if (device.ChargingState == ChargingState.Discharging && !device.IsCoarseLevel)
         {
             if (st.StuckPct == pct)
             {
@@ -159,7 +195,8 @@ public sealed class AlertEngine
     public static bool IsWithinQuietHours(QuietHoursConfig qh, DateTimeOffset now)
     {
         if (!qh.Enabled) return false;
-        if (!TimeOnly.TryParse(qh.Start, out var start) || !TimeOnly.TryParse(qh.End, out var end))
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        if (!TimeOnly.TryParse(qh.Start, inv, out var start) || !TimeOnly.TryParse(qh.End, inv, out var end))
             return false;
 
         var current = TimeOnly.FromDateTime(now.LocalDateTime);
@@ -178,6 +215,8 @@ public sealed class AlertEngine
     private sealed class DeviceAlertState
     {
         public AlertLevel? FiredStage { get; set; }
+        public bool StageWasSubtle { get; set; }
+        public bool ChargingBelowTarget { get; set; }
         public DateTimeOffset? FullChargedSince { get; set; }
         public bool OverchargeFired { get; set; }
         public List<(DateTimeOffset Time, int Pct)> Samples { get; } = new();

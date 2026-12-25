@@ -1,13 +1,9 @@
-using System.IO;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
-using Avalonia.Threading;
 using TrayCharge.Core.Config;
 using TrayCharge.Core.Devices;
 using TrayCharge.Core.Tray;
@@ -15,535 +11,335 @@ using TrayCharge.Core.Tray;
 namespace TrayCharge.App;
 
 /// <summary>
-/// Theme manager: browse built-in themes (one per reference example) and custom themes,
-/// apply them, and create/edit custom themes with fully editable color palettes plus a
-/// live-rendered preview. Custom themes persist as JSON in the app's themes folder and
-/// can be exported/imported.
+/// Browse, apply, edit, import and export themes. Built-in themes cannot change; editing one
+/// makes a copy. Custom themes are JSON files in the themes folder.
 /// </summary>
 public sealed class ThemeManagerWindow : Window
 {
+    private static readonly FilePickerFileType ThemeFiles = new("TrayCharge theme") { Patterns = ["*.json"] };
+
+    private static readonly IReadOnlyList<Device> PreviewDevices =
+    [
+        new() { Id = "p1", Name = "Headset", Category = DeviceCategory.Headset, BatteryPct = 8, ChargingState = ChargingState.Discharging },
+        new() { Id = "p2", Name = "Mouse", Category = DeviceCategory.Mouse, BatteryPct = 34, ChargingState = ChargingState.Discharging },
+        new() { Id = "p3", Name = "Gamepad", Category = DeviceCategory.Gamepad, BatteryPct = 62, ChargingState = ChargingState.Charging },
+        new() { Id = "p4", Name = "Keyboard", Category = DeviceCategory.Keyboard, BatteryPct = 100, ChargingState = ChargingState.Full },
+        new() { Id = "p5", Name = "Other", Category = DeviceCategory.Other, ChargingState = ChargingState.Unknown }
+    ];
+
     private readonly AppController _controller;
-    private readonly Action _refreshSettings;
+    private readonly Action _onApplied;
     private readonly IconRenderer _renderer = new();
 
-    private readonly StackPanel _themeListPanel = new() { Spacing = 6 };
-    private readonly StackPanel _editorPanel = new() { Spacing = 10 };
-    private readonly StackPanel _previewDark = new() { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-    private readonly StackPanel _previewLight = new() { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock _status = new() { FontSize = 11, Foreground = new SolidColorBrush(Color.Parse("#9CA3AF")) };
+    private readonly StackPanel _list = new() { Spacing = 4 };
+    private readonly StackPanel _editor = new() { Spacing = 12, Margin = new Thickness(0, 0, 14, 0) };
+    private WrapPanel _previewDark = new();
+    private WrapPanel _previewLight = new();
+    private readonly TextBlock _status = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly Button _apply;
+    private readonly Button _save;
+    private readonly Button _delete;
 
-    private List<UserTheme> _customs = new();
-    private UserTheme? _selected;
-    private UserTheme _draft = new();
-    private bool _allowClose;
+    private UserTheme _selected;
+    /// <summary>A copy of the selection that the editor changes.</summary>
+    private UserTheme _draft;
+    private bool _edited;
+    private Button? _deleteConfirmation;
 
-    public ThemeManagerWindow(AppController controller, Action refreshSettings)
+    public ThemeManagerWindow(AppController controller, Action onApplied)
     {
         _controller = controller;
-        _refreshSettings = refreshSettings;
+        _onApplied = onApplied;
+        _selected = _draft = ThemeLibrary.Find(controller.Config.Appearance.ThemeId, controller.Paths.ThemesDir) ?? ThemeLibrary.BuiltIns[0];
 
-        Title = "TrayCharge — Themes";
-        Width = 1020;
-        Height = 680;
-        MinWidth = 860;
-        MinHeight = 560;
-        Background = new SolidColorBrush(Color.Parse("#12141A"));
-        WindowStartupLocation = WindowStartupLocation.CenterScreen;
-
-        Closing += (_, e) =>
+        Title = "TrayCharge Themes";
+        Width = 960;
+        Height = 700;
+        MinWidth = 760;
+        MinHeight = 520;
+        Background = Ui.Brush("#12141A");
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        KeyDown += (_, e) =>
         {
-            if (!_allowClose) { e.Cancel = true; }
+            if (e.Key == Key.Escape && !e.Handled) Close();
         };
 
-        var root = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), Margin = new Thickness(16) };
-
-        var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 0, 0, 12) };
-        var importBtn = MakeButton("Import Theme…");
-        importBtn.Click += async (_, _) => await ImportThemeAsync();
-        var closeBtn = MakeButton("Close", "accent");
-        closeBtn.Click += (_, _) => CloseWindow();
-        header.Children.Add(new TextBlock { Text = "THEMES", Classes = { "section-header" }, VerticalAlignment = VerticalAlignment.Center });
-        // (import/close buttons are appended after the description text below)
-        header.Children.Add(new TextBlock { Text = "Built-in themes are modeled on the reference examples. Clone any theme to customize its colors.", FontSize = 11, Foreground = new SolidColorBrush(Color.Parse("#9CA3AF")), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) });
-        header.Children.Add(importBtn);
-        header.Children.Add(closeBtn);
-        root.Children.Add(header);
-
-        var body = new Grid { ColumnDefinitions = new ColumnDefinitions("280,*"), Margin = new Thickness(0, 8, 0, 0) };
-
-        // Left: theme list
-        var listBorder = new Border
+        _apply = Form.Button("Apply", Apply, "accent");
+        _save = Form.Button("Save", Save);
+        _delete = Form.Button("Delete", Delete);
+        var actions = new DockPanel
         {
-            Background = new SolidColorBrush(Color.Parse("#161922")),
-            BorderBrush = new SolidColorBrush(Color.Parse("#2A2F3A")),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(4),
-            Padding = new Thickness(8),
-            Margin = new Thickness(0, 0, 12, 0)
+            Margin = new Thickness(0, 12, 0, 0),
+            [DockPanel.DockProperty] = Dock.Bottom,
+            Children = { Form.ButtonRow(_apply, _save, Form.Button("Duplicate", Duplicate), Form.Button("Export…", ExportAsync), _delete), _status }
         };
-        var listScroll = new ScrollViewer { Content = _themeListPanel, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-        listBorder.Child = listScroll;
-        Grid.SetColumn(listBorder, 0);
-        body.Children.Add(listBorder);
 
-        // Right: editor
-        var editorScroll = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        editorScroll.Content = _editorPanel;
-        Grid.SetColumn(editorScroll, 1);
-        body.Children.Add(editorScroll);
+        var import = Form.Button("Import theme…", ImportAsync);
+        import.Margin = new Thickness(0, 10, 0, 0);
+        import.HorizontalAlignment = HorizontalAlignment.Stretch;
+        import.HorizontalContentAlignment = HorizontalAlignment.Center;
+        DockPanel.SetDock(import, Dock.Bottom);
 
-        Grid.SetRow(body, 1);
-        root.Children.Add(body);
-
-        var statusBar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Margin = new Thickness(0, 10, 0, 0) };
-        statusBar.Children.Add(_status);
-        root.Children.Add(statusBar);
-
-        Content = root;
-
-        ReloadThemes(selectId: _controller.Config.Appearance.ThemeId);
-        SelectTheme(ThemeLibrary.Find(_controller.Config.Appearance.ThemeId) ?? ThemeLibrary.BuiltIns.FirstOrDefault());
-    }
-
-    private void CloseWindow()
-    {
-        _allowClose = true;
-        Close();
-    }
-
-    private static Button MakeButton(string text, string cls = "blocky")
-        => new() { Content = text, Classes = { cls } };
-
-    // ---------- Theme list ----------
-
-    private void ReloadThemes(string? selectId)
-    {
-        _customs = ThemeLibrary.LoadCustom(_controller.Paths.ThemesDir);
-        _themeListPanel.Children.Clear();
-
-        _themeListPanel.Children.Add(new TextBlock { Text = "BUILT-IN", FontSize = 10, Foreground = new SolidColorBrush(Color.Parse("#6B7280")), Margin = new Thickness(2, 4, 0, 2) });
-        foreach (var t in ThemeLibrary.BuiltIns) _themeListPanel.Children.Add(MakeThemeRow(t));
-        _themeListPanel.Children.Add(new TextBlock { Text = "CUSTOM", FontSize = 10, Foreground = new SolidColorBrush(Color.Parse("#6B7280")), Margin = new Thickness(2, 8, 0, 2) });
-        if (_customs.Count == 0)
-            _themeListPanel.Children.Add(new TextBlock { Text = "None yet — select a theme and press \"New from Selected\".", FontSize = 11, Foreground = new SolidColorBrush(Color.Parse("#6B7280")), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 2, 0, 4) });
-        foreach (var t in _customs) _themeListPanel.Children.Add(MakeThemeRow(t));
-
-        if (selectId is not null)
+        var left = new Border
         {
-            var found = ThemeLibrary.BuiltIns.FirstOrDefault(t => t.Id == selectId) ?? _customs.FirstOrDefault(t => t.Id == selectId);
-            if (found is not null) SelectTheme(found);
-        }
-    }
-
-    private Control MakeThemeRow(UserTheme t)
-    {
-        var isActive = string.Equals(_controller.Config.Appearance.ThemeId, t.Id, StringComparison.Ordinal);
-        var row = new Border
-        {
-            Background = new SolidColorBrush(isActive ? Color.Parse("#222734") : Color.Parse("#1B1F29")),
-            BorderBrush = new SolidColorBrush(isActive ? Color.Parse("#3DA5FF") : Color.Parse("#262B36")),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(4),
-            Padding = new Thickness(8, 6, 8, 6),
-            Margin = new Thickness(0, 0, 0, 0)
+            Width = 270,
+            Background = Ui.Brush("#15181F"),
+            BorderBrush = Ui.Border,
+            BorderThickness = new Thickness(0, 0, 1, 0),
+            Padding = new Thickness(10),
+            [DockPanel.DockProperty] = Dock.Left,
+            Child = new DockPanel { Children = { import, new ScrollViewer { Content = _list } } }
         };
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
-
-        var sw = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
-        foreach (var hex in SwatchColors(t))
+        Content = new DockPanel
         {
-            sw.Children.Add(new Border
+            Children =
             {
-                Width = 10,
-                Height = 10,
-                CornerRadius = new CornerRadius(2),
-                Background = SafeColor(hex),
-                BorderBrush = new SolidColorBrush(Color.Parse("#00000066")),
-                BorderThickness = new Thickness(1)
-            });
-        }
-        Grid.SetColumn(sw, 0);
-
-        var nameStack = new StackPanel { Spacing = 1 };
-        nameStack.Children.Add(new TextBlock { Text = t.Name, FontSize = 12, FontWeight = FontWeight.SemiBold, Foreground = new SolidColorBrush(Color.Parse("#E5E7EB")) });
-        nameStack.Children.Add(new TextBlock { Text = t.Description, FontSize = 10, Foreground = new SolidColorBrush(Color.Parse("#8A919E")), TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 170 });
-        Grid.SetColumn(nameStack, 1);
-
-        var tag = new Border
-        {
-            Background = new SolidColorBrush(t.BuiltIn ? Color.Parse("#232838") : Color.Parse("#1E3328")),
-            CornerRadius = new CornerRadius(3),
-            Padding = new Thickness(5, 1, 5, 1),
-            VerticalAlignment = VerticalAlignment.Center
+                left,
+                new DockPanel { Margin = new Thickness(16), Children = { actions, new ScrollViewer { Content = _editor } } }
+            }
         };
-        tag.Child = new TextBlock { Text = t.BuiltIn ? "Built-in" : "Custom", FontSize = 9, Foreground = new SolidColorBrush(t.BuiltIn ? Color.Parse("#9CA3AF") : Color.Parse("#4ADE80")) };
-        Grid.SetColumn(tag, 2);
 
-        grid.Children.Add(sw);
-        grid.Children.Add(nameStack);
-        grid.Children.Add(tag);
-        row.Child = grid;
-
-        row.PointerPressed += (_, _) => SelectTheme(t);
-        return row;
+        ShowTheme(_selected);
     }
 
-    private static IEnumerable<string> SwatchColors(UserTheme t)
-    {
-        if (t.StateColors.UseLevelRamp)
-            yield return t.StateColors.RampRed;
-        yield return t.StateColors.Critical;
-        yield return t.StateColors.Low;
-        yield return t.StateColors.Full;
-        yield return t.StateColors.Charging;
-    }
+    // ---------- list ----------
 
-    private static IBrush SafeColor(string hex)
+    private void ShowTheme(UserTheme theme)
     {
-        try { return new SolidColorBrush(Color.Parse(hex)); }
-        catch { return new SolidColorBrush(Color.Parse("#808080")); }
-    }
-
-    // ---------- Editor ----------
-
-    private void SelectTheme(UserTheme? theme)
-    {
-        if (theme is null) return;
         _selected = theme;
         _draft = theme.Clone(theme.Name, theme.Id);
-        _draft.BuiltIn = theme.BuiltIn;
+        _edited = false;
+        BuildList();
         BuildEditor();
-        ReloadThemes(_selected.Id); // re-render list with active highlight
+        UpdateActions();
+    }
+
+    private void BuildList()
+    {
+        _list.Children.Clear();
+        _list.Children.Add(Form.Heading("YOURS"));
+        var customs = ThemeLibrary.LoadCustom(_controller.Paths.ThemesDir);
+        foreach (var theme in customs) _list.Children.Add(ListEntry(theme));
+        if (customs.Count == 0) _list.Children.Add(Form.Hint("Change any theme and save it to make your own."));
+
+        var heading = Form.Heading("BUILT IN");
+        heading.Margin = new Thickness(0, 12, 0, 0);
+        _list.Children.Add(heading);
+        foreach (var theme in ThemeLibrary.BuiltIns) _list.Children.Add(ListEntry(theme));
+    }
+
+    private Button ListEntry(UserTheme theme)
+    {
+        var inUse = _controller.Config.Appearance.ThemeId == theme.Id;
+        var swatches = Form.Swatches(theme.StateColors);
+        DockPanel.SetDock(swatches, Dock.Right);
+        var entry = Form.Button("", () => ShowTheme(theme), "tile");
+        entry.Padding = new Thickness(10, 7);
+        entry.HorizontalAlignment = HorizontalAlignment.Stretch;
+        entry.Classes.Set("selected", theme.Id == _selected.Id);
+        entry.Content = new DockPanel
+        {
+            Children =
+            {
+                swatches,
+                new StackPanel
+                {
+                    Children =
+                    {
+                        new TextBlock { Text = theme.Name, FontSize = 12, FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis },
+                        new TextBlock { Text = "In use", FontSize = 11, Foreground = Ui.Accent, IsVisible = inUse }
+                    }
+                }
+            }
+        };
+        return entry;
+    }
+
+    // ---------- editor ----------
+
+    private void Change(Action change)
+    {
+        change();
+        _edited = true;
+        RenderPreview();
+        UpdateActions();
+        ShowStatus("");
     }
 
     private void BuildEditor()
     {
-        _editorPanel.Children.Clear();
         var t = _draft;
-        var isBuiltin = _selected?.BuiltIn == true;
+        _editor.Children.Clear();
+        (_previewDark, _previewLight) = (new WrapPanel(), new WrapPanel()); // the old ones still belong to the old card
+        _editor.Children.Add(new TextBlock { Text = _selected.Name, FontSize = 18, FontWeight = FontWeight.Bold });
+        if (!string.IsNullOrWhiteSpace(_selected.Description)) _editor.Children.Add(Form.Hint(_selected.Description));
 
-        _editorPanel.Children.Add(new TextBlock { Text = isBuiltin ? $"{t.Name}  (built-in — edits are saved as a new custom theme)" : $"Editing custom theme: {t.Name}", Classes = { "section-header" } });
+        static Border Taskbar(Control icons, string color) => new() { Background = Ui.Brush(color), Padding = new Thickness(6, 4), Child = icons };
+        _editor.Children.Add(Form.Card("PREVIEW", Taskbar(_previewDark, "#1C1C1C"), Taskbar(_previewLight, "#F3F3F3")));
 
-        // Live preview first so users see changes immediately.
-        var previewCard = MakeCard("LIVE PREVIEW (16 / 24 / 32 px)",
-            new Border { Background = new SolidColorBrush(Color.Parse("#0B0D12")), CornerRadius = new CornerRadius(4), Padding = new Thickness(10), Child = _previewDark },
-            new Border { Background = new SolidColorBrush(Color.Parse("#E8EAF0")), CornerRadius = new CornerRadius(4), Padding = new Thickness(10), Child = _previewLight });
-        _editorPanel.Children.Add(previewCard);
+        var name = new TextBox { Text = t.Name, MaxLength = 48, MaxWidth = 300, HorizontalAlignment = HorizontalAlignment.Left, Width = 260, FontSize = 12 };
+        name.TextChanged += (_, _) => Change(() => t.Name = name.Text?.Trim() ?? "");
+        _editor.Children.Add(Form.Card("ICONS",
+            Form.Row("Theme name", name),
+            Form.Row("Icon style", Form.Choice(t.DefaultStyle, v =>
+            {
+                Change(() => t.DefaultStyle = v);
+                BuildEditor();
+            })),
+            Form.PercentToggle(GroupLayout.Single, t.DefaultStyle, t.ShowPercent, v => Change(() => t.ShowPercent = v)),
+            Form.Toggle("Draw the shape of the device", t.DeviceShapes, v => Change(() => t.DeviceShapes = v)),
+            Form.Toggle("Sharpen small icons", t.PixelSnap, v => Change(() => t.PixelSnap = v)),
+            Form.Slider("Corner radius", 0, ConfigRepairer.MaxCornerRadius, 1, t.CornerRadius, Form.Pixels, v => Change(() => t.CornerRadius = (int)v)),
+            Form.Slider("Line width", 0, 3, 0.25, t.StrokeWidth, Form.Pixels, v => Change(() => t.StrokeWidth = v)),
+            Form.Slider("Glow", 0, 1, 0.05, t.GlowStrength, Form.Fraction, v => Change(() => t.GlowStrength = v))));
 
-        // Name + style
-        var nameBox = new TextBox { Text = t.Name, Width = 260 };
-        nameBox.TextChanged += (_, _) => t.Name = nameBox.Text.Trim();
-        _editorPanel.Children.Add(MakeCard("THEME",
-            MakeRow("Name", nameBox),
-            MakeRow("Icon Style", MakeStyleCombo()),
-            MakeToggle("Show percentage text", t.ShowPercent, v => { t.ShowPercent = v; RenderPreview(); }),
-            MakeToggle("Device-shaped icons (glyph + fill per device type)", t.DeviceShapes, v => { t.DeviceShapes = v; RenderPreview(); }),
-            MakeRow("Pixel-snap small numeric icons", MakeToggleOnly(v => t.PixelSnap = v))));
+        _editor.Children.Add(Form.Card("COLORS", Form.Palette(t.StateColors, (_, change) => Change(change))));
 
-        // Colors
-        var c = t.StateColors;
-        var rampToggle = MakeToggle("Continuous level ramp (red→orange→yellow→lime→green)", c.UseLevelRamp, v => { c.UseLevelRamp = v; RenderPreview(); });
-        _editorPanel.Children.Add(MakeCard("THEME COLORS",
-            MakeColorRow("Full", c.Full, v => { c.Full = v; RenderPreview(); }),
-            MakeColorRow("Normal", c.Normal, v => { c.Normal = v; RenderPreview(); }),
-            MakeColorRow("Low", c.Low, v => { c.Low = v; RenderPreview(); }),
-            MakeColorRow("Critical", c.Critical, v => { c.Critical = v; RenderPreview(); }),
-            MakeColorRow("Charging", c.Charging, v => { c.Charging = v; RenderPreview(); }),
-            MakeColorRow("Disconnected", c.Disconnected, v => { c.Disconnected = v; RenderPreview(); }),
-            MakeColorRow("Unknown", c.Unknown, v => { c.Unknown = v; RenderPreview(); }),
-            rampToggle,
-            MakeColorRow("Ramp 0%", c.RampRed, v => { c.RampRed = v; RenderPreview(); }),
-            MakeColorRow("Ramp 25%", c.RampOrange, v => { c.RampOrange = v; RenderPreview(); }),
-            MakeColorRow("Ramp 50%", c.RampYellow, v => { c.RampYellow = v; RenderPreview(); }),
-            MakeColorRow("Ramp 75%", c.RampLime, v => { c.RampLime = v; RenderPreview(); }),
-            MakeColorRow("Ramp 100%", c.RampGreen, v => { c.RampGreen = v; RenderPreview(); })));
-
-        // Window appearance
-        var matCombo = new ComboBox { ItemsSource = Enum.GetValues<WindowMaterial>(), SelectedItem = t.Material, Width = 180 };
-        matCombo.SelectionChanged += (_, _) => { if (matCombo.SelectedItem is WindowMaterial m) { t.Material = m; RenderPreview(); } };
-        var tintPicker = new ColorPicker { Color = SafeAvaloniaColor(t.TintColor), Width = 180 };
-        tintPicker.ColorChanged += (_, e) => { t.TintColor = ToHex(e.NewColor); RenderPreview(); };
-        _editorPanel.Children.Add(MakeCard("WINDOW APPEARANCE",
-            MakeRow("Material", matCombo),
-            MakeRow("Tint Color", tintPicker),
-            MakeRow($"Tint Opacity ({t.TintOpacity:0.00})", MakeSlider(0, 1, t.TintOpacity, 0.05, v => { t.TintOpacity = v; })),
-            MakeRow($"Corner Radius ({t.CornerRadius}px)", MakeSlider(0, 16, t.CornerRadius, 1, v => { t.CornerRadius = (int)v; })),
-            MakeRow($"Stroke Width ({t.StrokeWidth:0.00})", MakeSlider(0, 3, t.StrokeWidth, 0.25, v => { t.StrokeWidth = v; })),
-            MakeRow($"Glow ({t.GlowStrength:0.00})", MakeSlider(0, 1, t.GlowStrength, 0.05, v => { t.GlowStrength = v; }))));
-
-        // Action buttons
-        var applyBtn = MakeButton("Apply Theme", "accent");
-        applyBtn.Click += (_, _) => ApplyDraft();
-        var saveBtn = MakeButton(isBuiltin ? "Save as Custom Copy" : "Save Changes");
-        saveBtn.Click += (_, _) => SaveDraft();
-        var cloneBtn = MakeButton("New from Selected");
-        cloneBtn.Click += (_, _) => { CloneSelected(); };
-        var deleteBtn = MakeButton("Delete Theme");
-        deleteBtn.IsEnabled = !isBuiltin;
-        deleteBtn.Click += async (_, _) => await DeleteSelectedAsync();
-        var exportBtn = MakeButton("Export…");
-        exportBtn.Click += async (_, _) => await ExportThemeAsync();
-
-        var actions = new WrapPanel { Orientation = Orientation.Horizontal };
-        foreach (var b in new[] { applyBtn, saveBtn, cloneBtn, deleteBtn, exportBtn })
-        {
-            ((Control)b).Margin = new Thickness(0, 0, 8, 0);
-            actions.Children.Add(b);
-        }
-        _editorPanel.Children.Add(new TextBlock { Text = "ACTIONS", Classes = { "section-header" }, Margin = new Thickness(0, 6, 0, 0) });
-        _editorPanel.Children.Add(actions);
+        _editor.Children.Add(Form.Card("WINDOW BACKGROUND",
+            Form.Row("Material", Form.Choice(t.Material, v => Change(() => t.Material = v))),
+            Form.Row("Tint", Form.Color(t.TintColor, v => Change(() => t.TintColor = v))),
+            Form.Slider("Tint strength", 0, 1, 0.05, t.TintOpacity, Form.Fraction, v => Change(() => t.TintOpacity = v))));
 
         RenderPreview();
     }
 
-    private ComboBox MakeStyleCombo()
-    {
-        var combo = new ComboBox { ItemsSource = Enum.GetValues<IconStyle>(), SelectedItem = _draft.DefaultStyle, Width = 200 };
-        combo.SelectionChanged += (_, _) =>
-        {
-            if (combo.SelectedItem is IconStyle s) { _draft.DefaultStyle = s; RenderPreview(); }
-        };
-        return combo;
-    }
-
-    private Control MakeToggleOnly(Action<bool> onChange)
-    {
-        var toggle = new CheckBox { IsChecked = _draft.PixelSnap };
-        toggle.IsCheckedChanged += (_, _) => { if (toggle.IsChecked is bool v) { onChange(v); RenderPreview(); } };
-        return toggle;
-    }
-
-    // ---------- Preview ----------
-
-    private static List<Device> PreviewDevices() =>
-    [
-        new() { Id = "pv1", Name = "Headset", Category = DeviceCategory.Headset, BatteryPct = 30, ChargingState = ChargingState.Discharging, Source = "preview" },
-        new() { Id = "pv2", Name = "Mouse", Category = DeviceCategory.Mouse, BatteryPct = 58, ChargingState = ChargingState.Discharging, Source = "preview" },
-        new() { Id = "pv3", Name = "Gamepad", Category = DeviceCategory.Gamepad, BatteryPct = 82, ChargingState = ChargingState.Charging, Source = "preview" },
-        new() { Id = "pv4", Name = "Keyboard", Category = DeviceCategory.Keyboard, BatteryPct = 100, ChargingState = ChargingState.Full, Source = "preview" },
-        new() { Id = "pv5", Name = "Unknown", Category = DeviceCategory.Other, BatteryPct = null, ChargingState = ChargingState.Unknown, Source = "preview" }
-    ];
-
     private void RenderPreview()
     {
+        var appearance = new AppearanceConfig();
+        _draft.ApplyToAppearance(appearance);
         _previewDark.Children.Clear();
         _previewLight.Children.Clear();
-
-        var cfg = _controller.Config;
-        var snapshot = cfg.Appearance;
-        try
+        foreach (var device in PreviewDevices)
         {
-            // Render against a temporary appearance so preview reflects unsaved edits.
-            var previewAppearance = new AppearanceConfig();
-            _draft.ApplyToAppearance(previewAppearance);
+            var group = new TrayGroup { Name = device.Name, DeviceIds = [device.Id], Style = _draft.DefaultStyle, ShowPercent = _draft.ShowPercent, UseDeviceIcon = _draft.DeviceShapes };
+            _previewDark.Children.Add(Icons(dark: true));
+            _previewLight.Children.Add(Icons(dark: false));
 
-            var group = new TrayGroup { Name = "Preview", Style = _draft.DefaultStyle, ShowPercent = _draft.ShowPercent, UseDeviceIcon = _draft.DeviceShapes };
-            var devices = PreviewDevices();
-            foreach (var size in new[] { 16, 24, 32 })
+            StackPanel Icons(bool dark)
             {
-                _previewDark.Children.Add(MakePreviewImage(group, devices, previewAppearance, size, dark: true));
-                _previewLight.Children.Add(MakePreviewImage(group, devices, previewAppearance, size, dark: false));
+                var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, Margin = new Thickness(6, 2, 12, 2), Height = 32 };
+                foreach (var size in new[] { 16, 24, 32 })
+                    row.Children.Add(Ui.IconImage(_renderer.RenderPng(group, [device], appearance, size, darkTaskbar: dark, showPercent: group.ShowPercent), size));
+                return row;
             }
         }
-        catch
-        {
-            var msg = new TextBlock { Text = "Preview unavailable", FontSize = 11, Foreground = Brushes.Gray };
-            _previewDark.Children.Add(msg);
-        }
-        finally
-        {
-            _ = snapshot;
-        }
     }
 
-    private Control MakePreviewImage(TrayGroup group, List<Device> devices, AppearanceConfig appearance, int size, bool dark)
+    private void UpdateActions()
     {
-        var png = _renderer.RenderPng(group, devices, appearance, size, darkTaskbar: dark, showPercent: group.ShowPercent);
-        using var ms = new MemoryStream(png);
-        return new Image { Source = new Bitmap(ms), Width = size, Height = size };
+        _apply.Content = _edited ? "Save and apply" : "Apply";
+        _save.Content = _selected.BuiltIn ? "Save as my theme" : "Save";
+        _save.IsEnabled = _edited;
+        _delete.IsVisible = !_selected.BuiltIn;
+        _delete.Content = "Delete";
+        _deleteConfirmation = null;
     }
 
-    // ---------- Actions ----------
-
-    private void ApplyDraft()
+    private void ShowStatus(string text, bool isError = false)
     {
-        if (_selected is null) return;
-        _controller.PushUndoSnapshot();
-        var target = _draft;
-        if (_selected.BuiltIn)
+        _status.Text = text;
+        _status.Foreground = isError ? Ui.Error : Ui.Success;
+    }
+
+    // ---------- actions ----------
+
+    /// <summary>Runs a file operation and shows why it failed; themes are never worth a crash.</summary>
+    private bool TryFile(Action action)
+    {
+        try
         {
-            // Built-ins stay pristine; apply the draft as an ad-hoc custom theme.
-            target = _draft.Clone(_draft.Name);
-            ThemeLibrary.SaveCustom(target, _controller.Paths.ThemesDir);
+            action();
+            return true;
         }
-        ThemeLibrary.Apply(_controller.Config, target);
-        _controller.ApplyConfigLive();
-        _status.Text = $"Applied “{target.Name}”.";
-        _refreshSettings();
-        ReloadThemes(target.Id);
-    }
-
-    private void SaveDraft()
-    {
-        if (_draft is null) return;
-        if (_selected?.BuiltIn == true)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            var copy = _draft.Clone($"{_draft.Name} (Custom)");
-            ThemeLibrary.SaveCustom(copy, _controller.Paths.ThemesDir);
-            _status.Text = $"Saved custom copy “{copy.Name}”.";
-            _selected = copy;
+            ShowStatus(ex.Message, isError: true);
+            return false;
         }
-        else
+    }
+
+    /// <summary>Stores the draft; edits of a built-in theme become a new theme of the user.</summary>
+    private UserTheme? SaveDraft()
+    {
+        var name = _draft.Name.Length > 0 ? _draft.Name : _selected.Name;
+        var theme = !_selected.BuiltIn ? _draft
+            : _draft.Clone(name == _selected.Name ? $"{name} (mine)" : name);
+        theme.Name = !_selected.BuiltIn ? name : theme.Name;
+        return TryFile(() => ThemeLibrary.SaveCustom(theme, _controller.Paths.ThemesDir)) ? theme : null;
+    }
+
+    private void Save()
+    {
+        if (SaveDraft() is not { } theme) return;
+        var wasInUse = _controller.Config.Appearance.ThemeId == theme.Id;
+        if (wasInUse) ApplyToConfig(theme);
+        ShowTheme(theme);
+        _onApplied();
+        ShowStatus(wasInUse ? $"Saved “{theme.Name}” and updated the icons." : $"Saved “{theme.Name}”.");
+    }
+
+    private void Apply()
+    {
+        var theme = _edited ? SaveDraft() : _selected;
+        if (theme is null) return;
+        ApplyToConfig(theme);
+        ShowTheme(theme);
+        _onApplied();
+        ShowStatus($"“{theme.Name}” is in use.");
+    }
+
+    private void ApplyToConfig(UserTheme theme) => _controller.Edit(config => ThemeLibrary.Apply(config, theme));
+
+    private void Duplicate()
+    {
+        var copy = _draft.Clone($"{_draft.Name} (copy)");
+        if (!TryFile(() => ThemeLibrary.SaveCustom(copy, _controller.Paths.ThemesDir))) return;
+        ShowTheme(copy);
+        _onApplied();
+        ShowStatus($"Created “{copy.Name}”.");
+    }
+
+    private void Delete()
+    {
+        // The second click confirms; deleting a file cannot be undone.
+        if (_deleteConfirmation is null)
         {
-            ThemeLibrary.SaveCustom(_draft, _controller.Paths.ThemesDir);
-            _status.Text = $"Saved “{_draft.Name}”.";
+            _deleteConfirmation = _delete;
+            _delete.Content = "Really delete?";
+            return;
         }
-        ReloadThemes(_selected?.Id);
-        BuildEditor();
+        var name = _selected.Name;
+        if (!TryFile(() => ThemeLibrary.DeleteCustom(_selected, _controller.Paths.ThemesDir))) return;
+        if (_controller.Config.Appearance.ThemeId == _selected.Id) _controller.ApplyConfigLive(); // keeps the look, drops the name
+        ShowTheme(ThemeLibrary.BuiltIns[0]);
+        _onApplied();
+        ShowStatus($"Deleted “{name}”.");
     }
 
-    private void CloneSelected()
-    {
-        var copy = (_selected ?? _draft).Clone($"{(_selected ?? _draft).Name} (Copy)");
-        ThemeLibrary.SaveCustom(copy, _controller.Paths.ThemesDir);
-        _status.Text = $"Created custom theme “{copy.Name}”.";
-        SelectTheme(copy);
-    }
-
-    private async Task DeleteSelectedAsync()
-    {
-        if (_selected is null || _selected.BuiltIn) return;
-        var ok = await ConfirmAsync($"Delete custom theme “{_selected.Name}”? This cannot be undone.");
-        if (!ok) return;
-        ThemeLibrary.DeleteCustom(_selected, _controller.Paths.ThemesDir);
-        _status.Text = $"Deleted “{_selected.Name}”.";
-        SelectTheme(ThemeLibrary.BuiltIns.FirstOrDefault());
-        ReloadThemes(null);
-    }
-
-    private async Task ExportThemeAsync()
+    private async Task ExportAsync()
     {
         var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
         {
-            Title = "Export Theme",
-            SuggestedFileName = SafeFileName((_selected ?? _draft).Name) + ".traytheme.json",
-            DefaultExtension = "json"
+            Title = "Export theme",
+            SuggestedFileName = string.Concat(_draft.Name.Split(Path.GetInvalidFileNameChars())) + ".traytheme.json",
+            DefaultExtension = "json",
+            FileTypeChoices = [ThemeFiles]
         });
-        if (file is not null)
-        {
-            ThemeLibrary.Export(_selected ?? _draft, file.Path.LocalPath);
-            _status.Text = "Theme exported.";
-        }
+        if (file?.TryGetLocalPath() is not { } path) return;
+        if (TryFile(() => ThemeLibrary.Export(_draft, path))) ShowStatus($"Exported to {Path.GetFileName(path)}.");
     }
 
-    private async Task ImportThemeAsync()
+    private async Task ImportAsync()
     {
-        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Import Theme", AllowMultiple = false });
-        if (files.Count == 0) return;
-        var theme = ThemeLibrary.Import(files[0].Path.LocalPath, _controller.Paths.ThemesDir);
-        if (theme is null)
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Import theme", AllowMultiple = false, FileTypeFilter = [ThemeFiles] });
+        if (files.Count == 0 || files[0].TryGetLocalPath() is not { } path) return;
+        if (ThemeLibrary.Import(path, _controller.Paths.ThemesDir) is not { } theme)
         {
-            _status.Text = "Import failed: the file is not a valid TrayCharge theme.";
+            ShowStatus($"{Path.GetFileName(path)} is not a TrayCharge theme.", isError: true);
             return;
         }
-        _status.Text = $"Imported “{theme.Name}”.";
-        SelectTheme(theme);
-    }
-
-    private async Task<bool> ConfirmAsync(string message)
-    {
-        var tcs = new TaskCompletionSource<bool>();
-        var dialog = new Window
-        {
-            Title = "Confirm",
-            Width = 420,
-            Height = 180,
-            Background = new SolidColorBrush(Color.Parse("#161922")),
-            WindowStartupLocation = WindowStartupLocation.CenterOwner
-        };
-        var panel = new StackPanel { Spacing = 14, Margin = new Thickness(18), VerticalAlignment = VerticalAlignment.Center };
-        panel.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap });
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
-        var yes = MakeButton("Delete", "accent");
-        yes.Click += (_, _) => { tcs.TrySetResult(true); dialog.Close(); };
-        var no = MakeButton("Cancel");
-        no.Click += (_, _) => { tcs.TrySetResult(false); dialog.Close(); };
-        buttons.Children.Add(no);
-        buttons.Children.Add(yes);
-        panel.Children.Add(buttons);
-        dialog.Content = panel;
-        dialog.Closed += (_, _) => tcs.TrySetResult(false);
-        dialog.Show();
-        return await tcs.Task;
-    }
-
-    private static string SafeFileName(string name)
-    {
-        foreach (var ch in Path.GetInvalidFileNameChars()) name = name.Replace(ch, '-');
-        return string.IsNullOrWhiteSpace(name) ? "theme" : name.Trim();
-    }
-
-    private static Color SafeAvaloniaColor(string hex)
-    {
-        try { return Color.Parse(hex); }
-        catch { return Color.Parse("#12141A"); }
-    }
-
-    private static string ToHex(Color c) => $"#{c.R:X2}{c.G:X2}{c.B:X2}";
-
-    // ---------- Small layout helpers (mirrors SettingsWindow) ----------
-
-    private static StackPanel MakeCard(string header, params Control[] rows)
-    {
-        var card = new StackPanel { Spacing = 8 };
-        card.Children.Add(new Border
-        {
-            Background = new SolidColorBrush(Color.Parse("#161922")),
-            BorderBrush = new SolidColorBrush(Color.Parse("#2A2F3A")),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(4),
-            Padding = new Thickness(12),
-            Child = BuildCardInner(header, rows)
-        });
-        return card;
-    }
-
-    private static StackPanel BuildCardInner(string header, Control[] rows)
-    {
-        var inner = new StackPanel { Spacing = 8 };
-        inner.Children.Add(new TextBlock { Text = header, FontSize = 10, Foreground = new SolidColorBrush(Color.Parse("#8A919E")), FontWeight = FontWeight.SemiBold });
-        foreach (var r in rows) inner.Children.Add(r);
-        return inner;
-    }
-
-    private static Control MakeRow(string label, Control control)
-    {
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("180,*"), Margin = new Thickness(0, 2, 0, 2) };
-        grid.Children.Add(new TextBlock { Text = label, FontSize = 12, Foreground = new SolidColorBrush(Color.Parse("#C6CBD4")), VerticalAlignment = VerticalAlignment.Center });
-        Grid.SetColumn(control, 1);
-        control.HorizontalAlignment = HorizontalAlignment.Left;
-        grid.Children.Add(control);
-        return grid;
-    }
-
-    private static Control MakeColorRow(string label, string current, Action<string> onChanged)
-    {
-        var picker = new ColorPicker { Color = SafeAvaloniaColor(current), Width = 180 };
-        picker.ColorChanged += (_, e) => onChanged(ToHex(e.NewColor));
-        return MakeRow(label, picker);
-    }
-
-    private static Control MakeToggle(string label, bool initial, Action<bool> onChanged)
-    {
-        var toggle = new CheckBox { IsChecked = initial, Content = label };
-        toggle.IsCheckedChanged += (_, _) => { if (toggle.IsChecked is bool v) onChanged(v); };
-        return toggle;
-    }
-
-    private static Slider MakeSlider(double min, double max, double value, double step, Action<double> onChanged)
-    {
-        var slider = new Slider { Minimum = min, Maximum = max, Value = value, Width = 220 };
-        slider.ValueChanged += (_, e) => onChanged(e.NewValue);
-        return slider;
+        ShowTheme(theme);
+        _onApplied();
+        ShowStatus($"Imported “{theme.Name}”.");
     }
 }
