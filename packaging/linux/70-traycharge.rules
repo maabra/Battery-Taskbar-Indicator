@@ -1,0 +1,26 @@
+# TrayCharge udev rules: lets the logged-in user query wireless receivers for their battery level.
+# Install (the name matters, uaccess rules must sort before 73-seat-late.rules):
+#   sudo cp 70-traycharge.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hidraw
+#
+# Logitech, PlayStation and Switch controllers are read through the kernel and UPower and need no rule.
+
+# ATK / VXE
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="373b", TAG+="uaccess"
+# Flydigi pads in DirectInput mode
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="04b4", ATTRS{idProduct}=="2412", TAG+="uaccess"
+# Razer
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1532", TAG+="uaccess"
+# Fantech Raigor and other Sharkoon-based receivers
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1ea7", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="32c2", TAG+="uaccess"
+# LAMZU
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="373e", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="37b0", TAG+="uaccess"
+# VGN headsets
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="372e", TAG+="uaccess"
+# ZOWIE
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="04a5", TAG+="uaccess"
+# MCHOSE
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="5253", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="41e4", TAG+="uaccess"

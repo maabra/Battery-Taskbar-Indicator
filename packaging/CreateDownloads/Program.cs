@@ -36,7 +36,11 @@ void PackageLinux()
     var rid = "linux-x64";
     var source = GetRuntimeDirectory(rid);
     File.WriteAllText(Path.Combine(source, "START-HERE.txt"),
-        "TrayCharge for Linux\n\nExtract this archive and run ./TrayCharge.App from a desktop session with system tray support. Settings are stored in your user profile.\n");
+        "TrayCharge for Linux\n\nExtract this archive and run ./TrayCharge.App from a desktop session with system tray support. Settings are stored in your user profile.\n\n70-traycharge.rules lets TrayCharge read the battery of some wireless receivers. The file explains how to install it.\n");
+    // Run from the repository root, like the other packaging steps.
+    var rules = Path.Combine("packaging", "linux", "70-traycharge.rules");
+    if (File.Exists(rules)) File.Copy(rules, Path.Combine(source, "70-traycharge.rules"), overwrite: true);
+    else Console.Error.WriteLine($"{rules} not found; the Linux download will not contain it.");
     var path = Path.Combine(outputRoot, $"TrayCharge-{rid}.tar.gz");
     if (File.Exists(path)) File.Delete(path);
     using var file = File.Create(path);
