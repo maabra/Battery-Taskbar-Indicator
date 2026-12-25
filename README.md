@@ -23,16 +23,22 @@ The first preview downloads will appear on the Releases page when a version is p
 - **Linux:** Extract the archive and run `TrayCharge.App` from your desktop session. Your desktop needs to support tray icons.
 - **macOS:** Extract the download, move `TrayCharge.app` to Applications, then open it. If macOS blocks the first launch, use Finder's **Open** command from the app's context menu.
 
-TrayCharge opens its settings window and adds an icon to the system tray or menu bar. To try it without battery devices attached, open **General & Diagnostics** and turn on **Demo / Simulated devices**.
+TrayCharge opens its settings window and adds an icon to the system tray or menu bar. Click the icon for a panel with all batteries, or right-click it for the menu. To try TrayCharge without battery devices attached, open **General & diagnostics** and turn on **Show demo devices**.
+
+If TrayCharge already runs, starting it again opens its settings window.
 
 ## What it can do
 
 - Show several battery levels together in a compact tray icon.
 - Choose different icon shapes, colors, layouts, and built-in themes.
 - Import your own PNG or SVG icons.
-- Set low-battery alerts and quiet hours.
-- Group, rename, and arrange devices to suit your setup.
-- Save and restore your settings.
+- Set low-battery alerts and quiet hours, for all devices or for one, and mute them for an hour from the tray menu.
+- Get told when a device has charged, and when a battery drains unusually fast.
+- See each battery's last 24 hours and an estimate of the time left.
+- Group, rename, hide, and arrange devices to suit your setup.
+- Undo changes with Ctrl+Z, and export or import your settings, themes, and profiles.
+
+![TrayCharge settings window with demo devices](docs/images/settings.png)
 
 ### Icon styles
 
@@ -48,7 +54,8 @@ Battery support depends on the exact model and how it is connected. A brand name
 
 - **Laptop batteries:** Windows, Linux, and macOS system battery sources. On Linux, TrayCharge also reads peripheral batteries exposed through UPower and BlueZ's standard Bluetooth battery interface.
 - **Windows controllers and Bluetooth devices:** Xbox controller providers, plus Bluetooth and BLE battery levels when Windows exposes them.
-- **More gaming headsets (optional):** TrayCharge can read the battery-only JSON report from [HeadsetControl](https://github.com/Sapd/HeadsetControl). Install HeadsetControl separately, then restart TrayCharge. It is not bundled with TrayCharge. TrayCharge only asks for battery information and limits queries to about once a minute.
+- **Wireless receivers, read directly (new, needs checks with real hardware):** Logitech (HID++), Razer, ATK/VXE, VGN headsets, LAMZU, MCHOSE, ZOWIE, Fantech Raigor, and Flydigi in DirectInput mode, on Windows and Linux. On Windows also PlayStation and Switch Pro controllers. Not every model of these brands answers. On Linux, install the [udev rule](docs/linux-desktop-notes.md#raw-hid-access) first.
+- **More gaming headsets (optional):** TrayCharge can read the battery-only JSON report from [HeadsetControl](https://github.com/Sapd/HeadsetControl). Install HeadsetControl separately; TrayCharge finds it by itself. It is not bundled with TrayCharge. TrayCharge only asks for battery information and limits queries to about once a minute.
 
 HeadsetControl's model list includes battery reporting for selected **Logitech G/ASTRO, SteelSeries Arctis, HyperX Cloud, Corsair wireless, Audeze Maxwell, Sony INZONE, ROCCAT, Lenovo, Jabra, and Plantronics/Poly** headsets. For example, it lists HyperX Cloud Alpha Wireless, Cloud Flight Wireless, Cloud II Wireless, and some Kingston versions. Only the exact models marked for battery reporting are covered; other products from the same brand may not work. Check [HeadsetControl's current model and platform list](https://github.com/Sapd/HeadsetControl#supported-devices) before installing it.
 
@@ -58,7 +65,7 @@ HeadsetControl is available for [Windows, Linux, and macOS](https://github.com/S
 
 ### Planned device families
 
-These are targets for future direct support. Unless a model is covered by the Windows or optional HeadsetControl paths above, **it is not supported just because its brand appears here**.
+These are targets for future direct support. Unless a model is covered by one of the paths above, **it is not supported just because its brand appears here**.
 
 | Device type | Brands and families on the support roadmap |
 | --- | --- |
@@ -70,9 +77,39 @@ Flydigi and GameSir are specifically on the controller roadmap. HyperX Cloud hea
 
 You can turn on simulated devices in settings to explore the interface while using unsupported hardware.
 
+## Command line
+
+| Option | What it does |
+| --- | --- |
+| `--minimized` | Starts in the tray without opening the settings window |
+| `--demo` | Adds simulated devices for this run |
+| `--safe-mode` | Starts with custom icons and window effects turned off |
+| `--list [--json]` | Prints the detected devices and exits, also without a desktop session |
+| `--render-samples DIR` | Writes sample icons of every style to a folder and exits |
+| `--version`, `--help` | Print the version or the options |
+
+After three starts in a minute that did not end cleanly, TrayCharge starts in safe mode by itself. The settings window then has a button to leave it.
+
 ## How it is made
 
 TrayCharge is a small desktop app built with C# and .NET, Avalonia for its windows and menus, and SkiaSharp for drawing the battery icons. It keeps its settings on your computer and does not require an account.
+
+To build it, install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0):
+
+```
+dotnet run --project src/TrayCharge.App -- --demo
+dotnet test tests/TrayCharge.Tests
+```
+
+| Folder | Contents |
+| --- | --- |
+| `src/TrayCharge.App` | Windows, tray icons, alerts, command line |
+| `src/TrayCharge.Core.Devices` | Battery sources and receiver protocols, without Windows-only code |
+| `src/TrayCharge.Devices.Windows` | Windows-only battery sources |
+| `src/TrayCharge.Core.Tray` | Icon drawing and tooltips |
+| `src/TrayCharge.Core.Config`, `src/TrayCharge.Core.Safety` | Settings and themes; alerts, history, and safe mode |
+
+`Tmds.DBus.Protocol` has to stay on the version that Avalonia uses (0.21.3). A newer one makes the app crash at startup on Linux.
 
 ## Help and feedback
 
@@ -91,7 +128,7 @@ Every brand TrayCharge tracks, the solution that applies to it today, and what c
 | T1 | Standard Bluetooth SIG Battery Service (0x180F / 0x2A19) — `BleGattBatteryProvider` | Any BT/BLE device implementing BAS, zero per-brand code |
 | T2 | Windows PnP `DEVPKEY_Device_BatteryPercentage` — `BluetoothPnpBatteryProvider` | Everything Windows enumerates as a battery device |
 | T3 | XInput + raw gamepad input providers (real device names resolved) | Xbox pads and DirectInput pads |
-| T4 | Vendor HID registry — `VendorHidBatteryProvider`, read-only query protocols | Shipped: **VGN/VXE** 🔌, **Flydigi** 🔌, **Logitech Unifying/Bolt (HID++ 0x1000)** 🔌. Extension point for every future chipset/brand |
+| T4 | Vendor HID registry — `VendorHidBatteryProvider` on Windows, `LinuxHidrawProvider` on Linux; battery queries only | Shipped: **VGN**, **ATK/VXE**, **Flydigi**, **Logitech (HID++ 2.0)**, **Razer**, **LAMZU**, **MCHOSE**, **ZOWIE**, **Fantech Raigor** 🔌, plus **PlayStation** and **Switch Pro** 🔌 on Windows. Extension point for every future chipset/brand |
 | T5 | Optional [HeadsetControl](https://github.com/Sapd/HeadsetControl) JSON bridge | Logitech G/ASTRO, SteelSeries Arctis, HyperX Cloud, Corsair, Audeze, Sony INZONE, ROCCAT, Lenovo, Jabra, Poly headsets |
 | T6 | System battery providers | Laptop internal batteries on Windows/Linux/macOS |
 
@@ -100,8 +137,8 @@ Every brand TrayCharge tracks, the solution that applies to it today, and what c
 **Mice & keyboards.** Bluetooth models are ✅ (T1/T2) with zero per-brand code; 2.4 GHz dongle models need a per-chipset protocol (T4/🔜).
 
 - ✅/⚠️ today over Bluetooth: Cherry (BT models), A4Tech, Trust, Kensington, Satechi, Belkin, Keychron, NuPhy, Lofree, Akko, Epomaker, Royal Kludge, Ducky (BT models), Leopold, PFU/HHKB, Realforce, Filco Convertible, Varmilo, IQUNIX, MelGeek, KiiBOOM, Yunzi/YUNZII, Cidoo, Womier, Feker, MonsGeek, Wobkey, Qwertykeys, Meletrix, NocFree, ZSA (Moonlander/ErgoDox EZ/Voyager), Dygma, Kinesis, Targus, Perixx, Evoluent, Contour Design, ProtoArc, Arteck, Seenda, Jelly Comb, Elecom, Sanwa Supply, Buffalo, iClever, Brydge, Hama, Speedlink, Vivanco, Ugreen, Baseus, Xiaomi, Huawei, Honor, Fujitsu (via T6)
-- 🔌 shipped: **VGN / VXE** (T4 registry), **Logitech Unifying/Bolt receivers** (T4 registry, HID++ 2.0 battery feature 0x1000 via Solaar/OpenLogi-verified wire format; read-only queries, up to 6 paired slots probed)
-- 🔜 roadmap (dongle protocols to capture/verify): Razer, Corsair, SteelSeries, HyperX, ASUS (ROG), MSI, Alienware, Glorious, Pulsar, Lamzu, Redragon, Mad Catz, Finalmouse, Endgame Gear, Ninjutso, G-Wolves, Vaxee, Zowie (BenQ), Hitscan, Pwnage, Xtrfy, Mountain, Darmoshark, Zaopin, Ajazz, Attack Shark, AULA, MCHOSE, Delux, RedSquare/Dark Project, Genesis, Endorfy, AQIRYS, Arozzi, Thermaltake, Gigabyte (AORUS), Acer (Predator/Nitro), NZXT, Riotoro, Fnatic Gear, Roccat
+- 🔌 shipped: **VGN / VXE** (T4 registry), **Logitech receivers** (T4 registry, HID++ 2.0 battery features; read-only queries, up to 6 paired slots), **Razer**, **LAMZU**, **MCHOSE**, **ZOWIE**, **Fantech Raigor** (T4 registry; written from public protocol notes and not yet checked on real hardware)
+- 🔜 roadmap (dongle protocols to capture/verify): Corsair, SteelSeries, HyperX, ASUS (ROG), MSI, Alienware, Glorious, Pulsar, Redragon, Mad Catz, Finalmouse, Endgame Gear, Ninjutso, G-Wolves, Vaxee, Hitscan, Pwnage, Xtrfy, Mountain, Darmoshark, Zaopin, Ajazz, Attack Shark, AULA, Delux, RedSquare/Dark Project, Genesis, Endorfy, AQIRYS, Arozzi, Thermaltake, Gigabyte (AORUS), Acer (Predator/Nitro), NZXT, Riotoro, Fnatic Gear, Roccat
 
 **Headsets & earbuds.** Almost all ✅ over Bluetooth (T1/T2). Gaming headsets: ⚠️ via the HeadsetControl bridge (T5) or 🔜 via direct dongle protocols.
 
@@ -109,12 +146,13 @@ Every brand TrayCharge tracks, the solution that applies to it today, and what c
 - ⚠️ via T5: Logitech G/ASTRO, SteelSeries Arctis, HyperX Cloud, Corsair, Audeze Maxwell, Sony INZONE, ROCCAT, Lenovo, Jabra, Poly
 - 🔜 roadmap: HyperX Pulsefire, SteelSeries, Corsair, Razer, ASUS ROG, MSI, Turtle Beach, Cooler Master, Alienware, Roccat
 
-**Remaining dongle-only gaps with no public protocol.** Razer, Corsair, Glorious, Lamzu, MCHOSE, Keychron (2.4 GHz mode), Rapoo, Ajazz, Huion/XP-Pen pens and 3Dconnexion do not document their receiver protocols, and no complete community capture exists yet — implementing them blind would mean guessing at write frames, which is unsafe on devices that share receivers with firmware updates. They stay 🔜 until a capture lands; known community starting points if you want to help: OpenRazer (Razer), ckb-next (Corsair), OpenTabletDriver (Huion/XP-Pen), the 3DxWare SDK (3Dconnexion).
+**Remaining dongle-only gaps with no public protocol.** Corsair, Glorious, Keychron (2.4 GHz mode), Rapoo, Ajazz, Huion/XP-Pen pens and 3Dconnexion do not document their receiver protocols, and no complete community capture exists yet — implementing them blind would mean guessing at write frames, which is unsafe on devices that share receivers with firmware updates. They stay 🔜 until a capture lands; known community starting points if you want to help: ckb-next (Corsair), OpenTabletDriver (Huion/XP-Pen), the 3DxWare SDK (3Dconnexion).
 
 **Controllers.** ✅ today via T3 (XInput/DirectInput, real names resolved).
 
 - ✅/🔌: Flydigi 🔌 (T4, DInput), 8BitDo, GuliKit, SCUF Gaming, PowerA, EasySMX-class DInput pads, Microsoft Xbox (T2/T6)
-- 🔜 roadmap: Nintendo Switch Pro/Joy-Con, GameSir Nova/Cyclone (dedicated dongle protocol)
+- 🔌 PlayStation DualSense/DualShock and Switch Pro: read directly on Windows, through the kernel and UPower on Linux
+- 🔜 roadmap: Joy-Con, GameSir Nova/Cyclone (dedicated dongle protocol)
 
 **Tablets & specialty input.** 🔜 roadmap — Wacom, Huion, XP-Pen, 3Dconnexion (all need per-vendor protocol captures).
 
